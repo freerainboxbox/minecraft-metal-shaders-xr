@@ -33,8 +33,8 @@ import org.lwjgl.system.MemoryUtil;
 public final class ShadeBindings {
 	/** The backend's gate for the bind hooks: a static final, so with shading off the hooks are dead code. */
 	public static final boolean ON = Shade.ENABLED;
-	/** Ring slots: more than the frames that can be in flight (-Dmcopt.metal.inFlight, 2 by default) plus the one being written. */
-	private static final int RING = Math.max(3, Integer.getInteger("mcopt.metal.inFlight", 2) + 1);
+	/** Ring slots: doubled for 3D stereo (2 eyes per submitted frame) plus the one being written. */
+	private static final int RING = Math.max(6, (Integer.getInteger("mcopt.metal.inFlight", 2) + 1) * 2);
 	/** ShadeFrame (1008 B) at 0, ShadeLook (1104 B since 1.2.9: its user0..4) at LOOK_OFFSET. */
 	private static final int SLOT_SIZE = 2304, LOOK_OFFSET = 1024;
 
@@ -168,17 +168,30 @@ public final class ShadeBindings {
 		setShadowTint(casters ? 1 : 0, x0, y0, x1, y1);
 	}
 
+	private static int lastTintMode;
+	private static float lastTintX0, lastTintY0, lastTintX1, lastTintY1;
+
 	/**
 	 * M3.3 (shadow work): mode 0 no casters, 1 the tint map spans the near cascade (M3.2), 2 it holds only the rectangle,
 	 * top-left at texel (0, 0) (weather_surface.metal shadeShadowTint reads ssr.w).
 	 */
 	public static void setShadowTint(int mode, float x0, float y0, float x1, float y1) {
+		lastTintMode = mode;
+		lastTintX0 = x0;
+		lastTintY0 = y0;
+		lastTintX1 = x1;
+		lastTintY1 = y1;
 		if (state == 0) return;
 		boolean casters = mode > 0;
 		ByteBuffer b = currentLook().order(java.nio.ByteOrder.LITTLE_ENDIAN);
 		b.putFloat(ShadeLook.SSR + 12, mode);
 		b.putFloat(ShadeLook.TINT_RECT, casters ? x0 : 1f).putFloat(ShadeLook.TINT_RECT + 4, casters ? y0 : 1f);
 		b.putFloat(ShadeLook.TINT_RECT + 8, casters ? x1 : -1f).putFloat(ShadeLook.TINT_RECT + 12, casters ? y1 : -1f);
+	}
+
+	/** Re-applies eye 0's shadow tint rectangle to eye 1's ShadeLook slot when ShadowPass is reused. */
+	static void reapplyShadowTint() {
+		setShadowTint(lastTintMode, lastTintX0, lastTintY0, lastTintX1, lastTintY1);
 	}
 
 	/** This frame's ShadeLook bytes (in the current slot). */

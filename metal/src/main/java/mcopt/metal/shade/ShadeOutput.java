@@ -126,6 +126,7 @@ public final class ShadeOutput {
 	public static int[] current(int windowWidth, int windowHeight) {
 		mcopt.metal.shade.taa.ShadeTaa taa = mcopt.metal.shade.taa.ShadeTaa.current();
 		if (taa != null && taa.outWidth() > 0 && taa.outHeight() > 0) return new int[] {taa.outWidth(), taa.outHeight()};
+		if (ShadeStereo.frameActive()) return new int[] {ShadeStereo.eyeWidth(windowWidth), ShadeStereo.eyeHeight(windowHeight)};
 		return new int[] {Math.max(1, windowWidth), Math.max(1, windowHeight)};
 	}
 

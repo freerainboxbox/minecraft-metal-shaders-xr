@@ -40,6 +40,7 @@ final class CloudNative {
 	// (v12-opt) the specialized march and resolves (clouds.metal CLOUD_FC_*)
 	private static final MethodHandle LEAN = fn("mc_clouds_lean", JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_FLOAT);
 	private static final MethodHandle WARM_LEAN = fn("mc_clouds_warm_lean", JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_FLOAT);
+	private static final MethodHandle SET_EYE = fn("mc_clouds_set_eye", JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_INT);
 
 	private CloudNative() {
 	}
@@ -149,6 +150,15 @@ final class CloudNative {
 	static void free(long state) {
 		try {
 			FREE.invokeExact(state);
+		} catch (Throwable t) {
+			throw rethrow(t);
+		}
+	}
+
+	/** Selects per-eye screen history (0 = left/2D, 1 = right); returns 1 if eye 1's history was newly allocated. */
+	static int setEye(long state, long ctx, int eye) {
+		try {
+			return (int) SET_EYE.invokeExact(state, ctx, eye);
 		} catch (Throwable t) {
 			throw rethrow(t);
 		}

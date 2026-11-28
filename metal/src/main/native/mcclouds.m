@@ -33,9 +33,9 @@ typedef struct {
 	MTLPixelFormat overFormat;
 	id<MTLTexture> noise, weather, shadowMap;
 	id<MTLTexture> vanilla; // (1.1) the game's cloud texture as a 0/1 mask (mc_clouds_vanilla): the blocky style's cells
-	id<MTLTexture> marchColor, marchDist, hist[2], data[2], dataSt[2], domeTex[2];
-	int hw, hh, mw, mh, dw, dh, cur, domeCur, domeSlice;
-	int histSt; // (1.2.3) hist[cur] came from cloud_resolve_st (flag 16): dataSt[cur] holds its distances (cloud_over reads them)
+	id<MTLTexture> marchColor, marchDist, hist[2][2], data[2][2], dataSt[2][2], domeTex[2];
+	int hw, hh, mw, mh, dw, dh, cur[2], domeCur, domeSlice, eye;
+	int histSt[2]; // (1.2.3) hist[e][cur[e]] came from cloud_resolve_st (flag 16): dataSt[e][cur[e]] holds its distances (cloud_over reads them)
 	// GPU timer (flag 8): fragment start/end per pass, a ring of 4 frames
 	id<MTLCounterSampleBuffer> times;
 	int timesTried, timeFrame;
@@ -263,14 +263,45 @@ void mc_clouds_free(CloudState *s) {
 	[s->shadowMap release];
 	[s->marchColor release];
 	[s->marchDist release];
+	for (int e = 0; e < 2; e++) {
+		for (int i = 0; i < 2; i++) {
+			[s->hist[e][i] release];
+			[s->data[e][i] release];
+			[s->dataSt[e][i] release];
+		}
+	}
 	for (int i = 0; i < 2; i++) {
-		[s->hist[i] release];
-		[s->data[i] release];
-		[s->dataSt[i] release];
 		[s->domeTex[i] release];
 	}
 	[s->times release];
 	free(s);
+}
+
+static void allocCloudEye(id<MTLDevice> dev, CloudState *s, int e) {
+	for (int i = 0; i < 2; i++) {
+		[s->hist[e][i] release];
+		[s->data[e][i] release];
+		[s->dataSt[e][i] release];
+		s->hist[e][i] = cloudTarget(dev, MTLPixelFormatRGBA16Float, s->hw, s->hh, 0, i ? @"mcopt shade: cloud history B" : @"mcopt shade: cloud history A");
+		s->data[e][i] = cloudTarget(dev, MTLPixelFormatR8Unorm, s->hw, s->hh, 0, i ? @"mcopt shade: cloud age B" : @"mcopt shade: cloud age A");
+		s->dataSt[e][i] = cloudTarget(dev, MTLPixelFormatR16Uint, s->hw, s->hh, 0, i ? @"mcopt shade: cloud age+distance B" : @"mcopt shade: cloud age+distance A");
+	}
+	s->cur[e] = 0;
+	s->histSt[e] = 0;
+}
+
+// Selects active stereo eye (0 or 1); lazily allocates eye 1's screen history when first used. Returns 1 if newly allocated.
+int mc_clouds_set_eye(CloudState *s, Ctx *ctx, int eye) {
+	if (!s) return 0;
+	int e = eye ? 1 : 0;
+	s->eye = e;
+	if (!s->hist[e][0] && s->hw > 0 && s->hh > 0 && ctx) {
+		@autoreleasepool {
+			allocCloudEye(ctx->device, s, e);
+		}
+		return 1;
+	}
+	return 0;
 }
 
 // (Re)allocates the screen targets: history hw x hh, march mw x mh (1/N of it with the N x N checkerboard), dome dw x dh.
@@ -284,22 +315,22 @@ int mc_clouds_size(CloudState *s, Ctx *ctx, int hw, int hh, int mw, int mh, int 
 			// and ShadeResources' ring retains its entries)
 			[s->marchColor release];
 			[s->marchDist release];
-			for (int i = 0; i < 2; i++) {
-				[s->hist[i] release];
-				[s->data[i] release];
-				[s->dataSt[i] release];
+			for (int e = 0; e < 2; e++) {
+				for (int i = 0; i < 2; i++) {
+					[s->hist[e][i] release]; s->hist[e][i] = nil;
+					[s->data[e][i] release]; s->data[e][i] = nil;
+					[s->dataSt[e][i] release]; s->dataSt[e][i] = nil;
+				}
+				s->cur[e] = 0;
+				s->histSt[e] = 0;
 			}
 			s->marchColor = cloudTarget(dev, MTLPixelFormatRGBA16Float, mw, mh, 1, @"mcopt shade: cloud march");
 			s->marchDist = cloudTarget(dev, MTLPixelFormatR16Float, mw, mh, 0, @"mcopt shade: cloud march distance");
-			for (int i = 0; i < 2; i++) {
-				s->hist[i] = cloudTarget(dev, MTLPixelFormatRGBA16Float, hw, hh, 0, i ? @"mcopt shade: cloud history B" : @"mcopt shade: cloud history A");
-				s->data[i] = cloudTarget(dev, MTLPixelFormatR8Unorm, hw, hh, 0, i ? @"mcopt shade: cloud age B" : @"mcopt shade: cloud age A");
-				s->dataSt[i] = cloudTarget(dev, MTLPixelFormatR16Uint, hw, hh, 0, i ? @"mcopt shade: cloud age+distance B" : @"mcopt shade: cloud age+distance A");
-			}
 			s->hw = hw;
 			s->hh = hh;
 			s->mw = mw;
 			s->mh = mh;
+			allocCloudEye(dev, s, 0);
 			changed = 1;
 		}
 		if (dw != s->dw || dh != s->dh) {
@@ -370,7 +401,9 @@ int mc_clouds_vanilla(CloudState *s, Ctx *ctx, const uint8_t *mask, int w, int h
 // 16 the M3.3 resolve (cloud_resolve_st with its R16Uint data; the Java side drops the history when this changes), 32 (1.1) the
 // vanilla cloud mask (mc_clouds_vanilla) bound in place of the weather map (texture 0).
 void mc_clouds_render(Enc *enc, CloudState *s, const void *params, int bytes, int flags) {
-	if (!s || !s->hist[0]) return;
+	if (!s) return;
+	int e = s->eye;
+	if (!s->hist[e][0]) return;
 	@autoreleasepool {
 		id<MTLTexture> weather = (flags & 32) && s->vanilla ? s->vanilla : s->weather;
 		id<MTLCommandBuffer> cb = mc_frame_cmd(enc);
@@ -400,14 +433,14 @@ void mc_clouds_render(Enc *enc, CloudState *s, const void *params, int bytes, in
 			id<MTLTexture> in[2] = {weather, s->noise};
 			cloudPass(cb, lean ? s->marchLean : s->march, s->marchColor, s->marchDist, lean ? @"mcopt shade: cloud march (lean)" : @"mcopt shade: cloud march", params,
 				bytes, in, 2, 1, MTLLoadActionDontCare, NULL, times, base + 2);
-			int next = s->cur ^ 1;
+			int next = s->cur[e] ^ 1;
 			BOOL st = (flags & 16) != 0;
-			id<MTLTexture> const *data = st ? s->dataSt : s->data;
-			id<MTLTexture> in2[4] = {s->marchColor, s->marchDist, s->hist[s->cur], data[s->cur]};
+			id<MTLTexture> const *data = st ? s->dataSt[e] : s->data[e];
+			id<MTLTexture> in2[4] = {s->marchColor, s->marchDist, s->hist[e][s->cur[e]], data[s->cur[e]]};
 			id<MTLRenderPipelineState> rs = st ? (lean ? s->resolveStLean : s->resolveSt) : (lean ? s->resolveLean : s->resolve);
-			cloudPass(cb, rs, s->hist[next], data[next], @"mcopt shade: cloud resolve", params, bytes, in2, 4, 0, MTLLoadActionDontCare, NULL, times, base + 4);
-			s->cur = next;
-			s->histSt = st;
+			cloudPass(cb, rs, s->hist[e][next], data[next], @"mcopt shade: cloud resolve", params, bytes, in2, 4, 0, MTLLoadActionDontCare, NULL, times, base + 4);
+			s->cur[e] = next;
+			s->histSt[e] = st;
 		}
 		if (flags & 4) {
 			int next = s->domeCur ^ 1;
@@ -438,7 +471,9 @@ void mc_clouds_render(Enc *enc, CloudState *s, const void *params, int bytes, in
 // lies behind the clouds' apparent distance (the stable resolve's history distances, else this frame's march distances),
 // scene x T + light x exposure. mode: bit 1 Distant Horizons drew this frame (bit 2, the history's distances, is set here).
 void mc_clouds_over(Enc *enc, CloudState *s, id<MTLTexture> scene, id<MTLTexture> depth, int liveW, int liveH, int mode) {
-	if (!s || !s->hist[0] || !scene || !depth) return;
+	if (!s || !scene || !depth) return;
+	int e = s->eye;
+	if (!s->hist[e][0]) return;
 	@autoreleasepool {
 		id<MTLCommandBuffer> cb = mc_frame_cmd(enc);
 		if (!s->over || s->overFormat != scene.pixelFormat) {
@@ -452,11 +487,11 @@ void mc_clouds_over(Enc *enc, CloudState *s, id<MTLTexture> scene, id<MTLTexture
 			c.blendingEnabled = YES;
 			c.sourceRGBBlendFactor = c.sourceAlphaBlendFactor = MTLBlendFactorOne;
 			c.destinationRGBBlendFactor = c.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-			NSError *e = nil;
-			s->over = [cb.device newRenderPipelineStateWithDescriptor:pd error:&e];
+			NSError *err = nil;
+			s->over = [cb.device newRenderPipelineStateWithDescriptor:pd error:&err];
 			s->overFormat = scene.pixelFormat;
 			if (!s->over) {
-				NSLog(@"mcopt clouds: cloud_over pipeline: %@", e);
+				NSLog(@"mcopt clouds: cloud_over pipeline: %@", err);
 				return;
 			}
 		}
@@ -475,10 +510,10 @@ void mc_clouds_over(Enc *enc, CloudState *s, id<MTLTexture> scene, id<MTLTexture
 		mc_shade_bind_frame_look_gpu(r);
 		[r setFragmentTexture:depth atIndex:0];
 		[r setFragmentTexture:s->marchDist atIndex:1];
-		[r setFragmentTexture:s->hist[s->cur] atIndex:2];
+		[r setFragmentTexture:s->hist[e][s->cur[e]] atIndex:2];
 		// (1.2.3, issue #4) bound either way (R16Uint, as cloud_over declares it); read only with bit 2
-		[r setFragmentTexture:s->dataSt[s->cur] atIndex:3];
-		uint32_t m = (uint32_t) mode | (s->histSt ? 2u : 0u);
+		[r setFragmentTexture:s->dataSt[e][s->cur[e]] atIndex:3];
+		uint32_t m = (uint32_t) mode | (s->histSt[e] ? 2u : 0u);
 		[r setFragmentBytes:&m length:4 atIndex:0];
 		[r drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 		[r endEncoding];
@@ -489,7 +524,7 @@ void mc_clouds_over(Enc *enc, CloudState *s, id<MTLTexture> scene, id<MTLTexture
 void mc_clouds_outputs(CloudState *s, id<MTLTexture> *out) {
 	out[0] = s ? s->shadowMap : nil;
 	out[1] = s ? s->domeTex[s->domeCur] : nil;
-	out[2] = s ? s->hist[s->cur] : nil;
+	out[2] = s ? s->hist[s->eye][s->cur[s->eye]] : nil;
 }
 
 // (parallel compile, mcopt.metal.shade.ShadeCompile) mc_clouds_new's pipelines, built from lib (the clouds source compiled

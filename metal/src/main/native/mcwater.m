@@ -59,11 +59,10 @@ typedef struct {
 	id<MTLRenderPipelineState> pyrPso, pyr2Pso; // water.metal shade_water_pyr_fs / shade_water_pyr2_fs (set by ShadeWater in that mode)
 	WaterParams params;
 	int captures;
-	// (2026-11-06, SHADE_WATER_RHIST) the reflection history's ping-pong pair (made at the first capture with params.rhist.x > 0,
-	// remade when the world target's size changes), which one this frame writes, and whether a capture (= water drawing with it)
-	// happened this frame / last frame. dummyRh: a 1x1 writable stand-in for texture(30) before the pair exists.
-	id<MTLTexture> rh[2], dummyRh;
-	int rhCur, rhCaptured;
+	// (2026-11-06, SHADE_WATER_RHIST) the reflection history's ping-pong pair per eye (eye 1 allocated lazily only in 3D stereo),
+	// remade when the world target's size changes, which one this frame writes, and whether a capture happened this / last frame.
+	id<MTLTexture> rh[2][2], dummyRh;
+	int rhCur[2], rhCaptured[2], eye;
 	int dev; // (1.2.9 pricing, ShadeWater.frame: state.x as Java sends it) bit 0: no depth pyramid (-Dmcopt.shade.water.devNoPyr)
 } WaterState;
 
@@ -115,8 +114,10 @@ void mc_water_free(WaterState *s) {
 	[s->pyrFar release];
 	[s->pyrPso release];
 	[s->pyr2Pso release];
-	[s->rh[0] release];
-	[s->rh[1] release];
+	for (int e = 0; e < 2; e++) {
+		[s->rh[e][0] release];
+		[s->rh[e][1] release];
+	}
 	[s->dummyRh release];
 	free(s);
 }
@@ -128,23 +129,25 @@ void mc_water_params(WaterState *s, const float *p) {
 	memcpy(&s->params, p, sizeof(WaterParams));
 	s->dev = (int) s->params.state[0];
 	s->params.state[0] = 0.0f;
-	s->rhCur ^= 1;
-	s->params.rhist[1] = s->rhCaptured && s->rh[0] && s->rh[1] ? 1.0f : 0.0f;
-	s->params.rhist[2] = s->rhCur ? 1.0f : -1.0f;
-	s->rhCaptured = 0;
+	s->eye = 0;
+	s->rhCur[0] ^= 1;
+	s->params.rhist[1] = s->rhCaptured[0] && s->rh[0][0] && s->rh[0][1] ? 1.0f : 0.0f;
+	s->params.rhist[2] = s->rhCur[0] ? 1.0f : -1.0f;
+	s->rhCaptured[0] = 0;
 }
 
 // (2026-11-06) the reflection history's pair at the world target's size (ShaderRead | ShaderWrite, private; not compressible, which
 // the fragment writes rule out anyway); 1 when it was (re)made: nothing in it is last frame's then.
 static int rhistTargets(Ctx *ctx, WaterState *s, NSUInteger w, NSUInteger h) {
-	if (s->rh[0] && s->rh[1] && s->rh[0].width == w && s->rh[0].height == h) return 0;
+	int e = s->eye;
+	if (s->rh[e][0] && s->rh[e][1] && s->rh[e][0].width == w && s->rh[e][0].height == h) return 0;
 	MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:w height:h mipmapped:NO];
 	td.storageMode = MTLStorageModePrivate;
 	td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget; // (RenderTarget: the clear when new)
 	for (int i = 0; i < 2; i++) {
-		[s->rh[i] release];
-		s->rh[i] = [ctx->device newTextureWithDescriptor:td];
-		s->rh[i].label = i ? @"mcopt shade water: reflection history B" : @"mcopt shade water: reflection history A";
+		[s->rh[e][i] release];
+		s->rh[e][i] = [ctx->device newTextureWithDescriptor:td];
+		s->rh[e][i].label = i ? @"mcopt shade water: reflection history B" : @"mcopt shade water: reflection history A";
 	}
 	return 1;
 }
@@ -174,9 +177,10 @@ void mc_water_bind(Enc *enc) {
 	if (s->pyrPso && s->hzPso) [r setFragmentTexture:valid && s->hz ? s->hz : s->dummyHz atIndex:31]; // (dev: both marches)
 	[r setFragmentBytes:&s->params length:sizeof(WaterParams) atIndex:23];
 	if (s->params.rhist[3] > 0.0f) { // (2026-11-06) the reflection history's code is compiled in (SHADE_WATER_RHIST)
-		int have = s->rh[0] && s->rh[1];
-		[r setFragmentTexture:have ? s->rh[s->rhCur ^ 1] : s->dummyColor atIndex:29];
-		[r setFragmentTexture:have ? s->rh[s->rhCur] : s->dummyRh atIndex:30];
+		int e = s->eye;
+		int have = s->rh[e][0] && s->rh[e][1];
+		[r setFragmentTexture:have ? s->rh[e][s->rhCur[e] ^ 1] : s->dummyColor atIndex:29];
+		[r setFragmentTexture:have ? s->rh[e][s->rhCur[e]] : s->dummyRh atIndex:30];
 	}
 }
 
@@ -305,12 +309,13 @@ int mc_water_capture(Enc *enc, WaterState *s) {
 		// (2026-11-06) the reflection history: its pair at the attachment's size (the water writes at its fragment's pixel), cleared
 		// when new (tag 0: no texel of it passes for last frame's)
 		if (s->params.rhist[0] > 0.0f && s->params.rhist[3] > 0.0f) {
+			int e = s->eye;
 			if (rhistTargets(enc->ctx, s, color.width, color.height)) {
 				s->params.rhist[1] = 0.0f;
 				for (int i = 0; i < 2; i++) {
-					if (!s->rh[i]) continue;
+					if (!s->rh[e][i]) continue;
 					MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
-					rp.colorAttachments[0].texture = s->rh[i];
+					rp.colorAttachments[0].texture = s->rh[e][i];
 					rp.colorAttachments[0].loadAction = MTLLoadActionClear;
 					rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
 					rp.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -319,8 +324,8 @@ int mc_water_capture(Enc *enc, WaterState *s) {
 					[c endEncoding];
 				}
 			}
-			if (!s->rh[0] || !s->rh[1]) s->params.rhist[1] = 0.0f;
-			s->rhCaptured = s->rh[0] && s->rh[1];
+			if (!s->rh[e][0] || !s->rh[e][1]) s->params.rhist[1] = 0.0f;
+			s->rhCaptured[e] = s->rh[e][0] && s->rh[e][1];
 		}
 		// (dev) MCOPT_WATER_DUMP=<path prefix> [MCOPT_WATER_DUMP_AT=<capture number, 600>]: that capture's depth (rendered rect, raw
 		// float32 rows) and ShadeFrame to <prefix>.depth / .frame / .size, for replaying the SSR march outside the game
@@ -453,3 +458,14 @@ void mc_water_waves_keep(WaterState *s) {
 
 id<MTLTexture> mc_water_scene_copy(WaterState *s) { return s->color; }
 id<MTLTexture> mc_water_depth_copy(WaterState *s) { return s->depth; }
+
+// Stereo eye 1: switch to eye 1's reflection history and mark scene/depth copies invalid so eye 1 captures its own, keeping eye 0's baked waves.
+void mc_water_reset_capture(WaterState *s) {
+	if (!s) return;
+	s->eye = 1;
+	s->params.state[0] = 0.0f;
+	s->rhCur[1] ^= 1;
+	s->params.rhist[1] = s->rhCaptured[1] && s->rh[1][0] && s->rh[1][1] ? 1.0f : 0.0f;
+	s->params.rhist[2] = s->rhCur[1] ? 1.0f : -1.0f;
+	s->rhCaptured[1] = 0;
+}

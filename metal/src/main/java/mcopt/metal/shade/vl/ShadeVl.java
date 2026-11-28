@@ -63,7 +63,7 @@ public final class ShadeVl {
 	private static final float HDR_AIR = 0.6f, HDR_WATER = VlConfig.WATER_M3 ? 0.6f : 0.45f, HDR_VEIL = 0.1f, HDR_EXT = 0.35f, HDR_OPEN_CUT = 0.7f, HDR_CARVE = 0.6f,
 		HDR_CARVE_WATER = VlConfig.WATER_M3 ? 0.62f : 0.55f; // M3 under water (mcopt.shade.vl.waterM3; false = M2.1: 0.45, 0.55)
 
-	private static long state;
+	private static final long[] states = new long[2];
 	private static boolean failed, logged;
 	private static final ByteBuffer PARAMS = MemoryUtil.memAlloc(PARAM_BYTES).order(ByteOrder.nativeOrder());
 	private static final long CANOPY_OUT = MemoryUtil.nmemCalloc(2, 4);
@@ -71,16 +71,17 @@ public final class ShadeVl {
 	/** Measurement only: run the passes but don't fold them into the final pass (prices the final pass's share). */
 	private static final boolean FOLD_SKIP = Boolean.getBoolean("mcopt.shade.vl.foldSkip");
 	private static final long OUTPUTS_OUT = MemoryUtil.nmemCalloc(2, 8);
-	private static double prevX, prevY, prevZ;
-	private static boolean hasPrevious;
+	private static final double[] prevX = new double[2], prevY = new double[2], prevZ = new double[2];
+	private static final boolean[] hasPrevious = new boolean[2];
 	private static long lastNanos, lastLog;
-	private static int frame;
-	private static boolean lastUnderwater;
+	private static float lastDt;
+	private static final int[] eyeFrame = new int[2];
+	private static final boolean[] lastUnderwater = new boolean[2];
 	/** The VL targets' size, and the live part of them last frame covered (where the history holds light). */
-	private static int allocW, allocH, prevLiveW, prevLiveH;
-	private static Object lastLevel;
+	private static final int[] allocW = new int[2], allocH = new int[2], prevLiveW = new int[2], prevLiveH = new int[2];
+	private static final Object[] lastLevel = new Object[2];
 	private static float humidity = -1f;
-	private static boolean resetCanopy = true;
+	private static final boolean[] resetCanopy = {true, true};
 	/** ShadePost before-tonemap order (AO 50, clouds 80, VL 100). */
 	public static final int HOOK_ORDER = 100;
 	private static boolean hooked, stateHdr;
@@ -89,7 +90,7 @@ public final class ShadeVl {
 	/** Its march's end (blocks), for the final pass's upsample (the air ratio of texels at another depth). */
 	private static float airEndUsed;
 	/** The shade grid's cell size last frame (a change refreshes all of it). */
-	private static float lastCell = -1f;
+	private static final float[] lastCell = {-1f, -1f};
 	private static final Vector4f SCRATCH_CLIP = new Vector4f();
 	private static final BlockPos.MutableBlockPos SCRATCH_POS = new BlockPos.MutableBlockPos();
 	private static final BlockPos.MutableBlockPos SCRATCH_ABOVE = new BlockPos.MutableBlockPos();
@@ -154,9 +155,11 @@ public final class ShadeVl {
 
 	/** The native state, made on first use for the HDR or the LDR composite (the pipeline doesn't switch mid-session). */
 	private static boolean ready(Object encoder, boolean hdr) {
-		if (state != 0) return stateHdr == hdr;
+		int eye = mcopt.metal.shade.ShadeStereo.eyeIndex();
+		if (states[eye] != 0) return stateHdr == hdr;
+		if (states[0] != 0 && stateHdr != hdr) return false;
 		stateHdr = hdr;
-		return init(MetalBridge.ctx(encoder), hdr);
+		return init(MetalBridge.ctx(encoder), hdr, eye);
 	}
 
 	/**
@@ -166,38 +169,46 @@ public final class ShadeVl {
 	 * reallocate when the render scale moves) and cover the live sub-rect: VlParams.size.zw is the live size.
 	 */
 	private static void render(Object encoder, long enc, long color, long depth, int width, int height, int texWidth, int texHeight, ShadeLook look) {
+		int eye = mcopt.metal.shade.ShadeStereo.eyeIndex();
+		long st = states[eye];
 		ShadeFrame f = Shade.frame();
 		Minecraft mc = Minecraft.getInstance();
 		ClientLevel level = mc.level;
 		if (level == null || f.dimension != ShadeFrame.DIM_OVERWORLD) {
-			hasPrevious = false;
+			hasPrevious[eye] = false;
 			return;
 		}
 		// the game's fog wins (lava, powder snow, blindness, darkness): nothing to light
 		// (FT2.8, audit idx 18: skipped frames drop the history, so the next frame resets instead of reprojecting an old one)
 		// (1.1: mcopt.shade.vl.underwater live)
 		if (f.fogColor[3] > 0.5f && !f.underwater || f.underwater && !VlConfig.underwater()) {
-			hasPrevious = false;
+			hasPrevious[eye] = false;
 			return;
 		}
 
 		long now = System.nanoTime();
-		float dt = lastNanos == 0 ? 0f : Math.min((now - lastNanos) / 1e9f, 1f);
-		lastNanos = now;
+		float dt;
+		if (eye == 0) {
+			dt = lastNanos == 0 ? 0f : Math.min((now - lastNanos) / 1e9f, 1f);
+			lastNanos = now;
+			lastDt = dt;
+		} else {
+			dt = lastDt;
+		}
 		// (and when the camera enters or leaves water: the two histories hold different light)
-		boolean reset = !hasPrevious || lastLevel != level || !VlConfig.TEMPORAL || f.underwater != lastUnderwater;
-		lastUnderwater = f.underwater;
-		double dx = f.cameraX - prevX, dy = f.cameraY - prevY, dz = f.cameraZ - prevZ;
+		boolean reset = !hasPrevious[eye] || lastLevel[eye] != level || !VlConfig.TEMPORAL || f.underwater != lastUnderwater[eye];
+		lastUnderwater[eye] = f.underwater;
+		double dx = f.cameraX - prevX[eye], dy = f.cameraY - prevY[eye], dz = f.cameraZ - prevZ[eye];
 		if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > 8) reset = true;
 		if (reset) {
 			dx = dy = dz = 0;
 		}
-		prevX = f.cameraX;
-		prevY = f.cameraY;
-		prevZ = f.cameraZ;
-		hasPrevious = true;
-		if (lastLevel != level) resetCanopy = true;
-		lastLevel = level;
+		prevX[eye] = f.cameraX;
+		prevY[eye] = f.cameraY;
+		prevZ[eye] = f.cameraZ;
+		hasPrevious[eye] = true;
+		if (lastLevel[eye] != level) resetCanopy[eye] = true;
+		lastLevel[eye] = level;
 
 		// targets sized from the allocation (they never reallocate when the render scale moves); the march and temporal passes
 		// cover only the live part, VlConfig.SCALE of the live render (so VL gets cheaper with the dynamic resolution)
@@ -210,18 +221,18 @@ public final class ShadeVl {
 			: Math.max(VlConfig.SCALE, Math.min(0.5f, 540f / Math.max(texHeight, 1))));
 		int vw = Math.max(1, Math.round(texWidth * vlScale)), vh = Math.max(1, Math.round(texHeight * vlScale));
 		int lw = Math.clamp(Math.round(width * vlScale), 1, vw), lh = Math.clamp(Math.round(height * vlScale), 1, vh);
-		if (vw != allocW || vh != allocH) {
-			allocW = vw;
-			allocH = vh;
-			prevLiveW = lw;
-			prevLiveH = lh;
+		if (vw != allocW[eye] || vh != allocH[eye]) {
+			allocW[eye] = vw;
+			allocH[eye] = vh;
+			prevLiveW[eye] = lw;
+			prevLiveH[eye] = lh;
 		}
 		if (reset) {
-			prevLiveW = lw;
-			prevLiveH = lh;
+			prevLiveW[eye] = lw;
+			prevLiveH[eye] = lh;
 		}
-		if (!pack(f, look, level, width, height, lw, lh, (float) prevLiveW / vw, (float) prevLiveH / vh, dx, dy, dz, dt, reset)) {
-			hasPrevious = false; // nothing to draw (deep in a cave, no light): no passes at all
+		if (!pack(eye, f, look, level, width, height, lw, lh, (float) prevLiveW[eye] / vw, (float) prevLiveH[eye] / vh, dx, dy, dz, dt, reset)) {
+			hasPrevious[eye] = false; // nothing to draw (deep in a cave, no light): no passes at all
 			return;
 		}
 
@@ -230,35 +241,35 @@ public final class ShadeVl {
 		if (MetalBridge.tracing(encoder)) System.out.println("mcopt-metal trace: shade pass 'VL canopy/march/temporal/composite' (" + vw + "x" + vh + ")");
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			long err = stack.ncalloc(1, ERR, 1);
-			int r = VlNative.render(enc, state, color, depth, MemoryUtil.memAddress0(PARAMS), PARAM_BYTES, vw, vh, lw, lh, flags, err, ERR);
+			int r = VlNative.render(enc, st, color, depth, MemoryUtil.memAddress0(PARAMS), PARAM_BYTES, vw, vh, lw, lh, flags, err, ERR);
 			if (r != 0) throw new IllegalStateException("volumetric light: " + MemoryUtil.memUTF8(err));
 		}
 		if (fold && !FOLD_SKIP) {
-			VlNative.outputs(state, OUTPUTS_OUT);
+			VlNative.outputs(st, OUTPUTS_OUT);
 			// (air mode: the floor of what the shadows may take out of a surface's light, share of it: mcopt.shade.vl.airFloor, live)
 			// (1.1: the march's end this frame, the air mode's or mcopt.shade.vl.dist, live: pack's airEnd either way)
 			ShadePost.setVolumetric(MemoryUtil.memGetAddress(OUTPUTS_OUT), MemoryUtil.memGetAddress(OUTPUTS_OUT + 8), airEndUsed, (float) lw / vw,
 				(float) lh / vh, airActive ? Math.max(VlConfig.live("mcopt.shade.vl.airFloor", 0.3f), 1e-3f) : 0f);
 			// (2026-11 godrays, C4) the air mode shadowed the haze this frame: the art layer may make the golden-hour mist denser
 			// (mcopt.shade.vl.goldenMist; it stops two frames after the air mode does: VL off, under water, a cave, a failure)
-			if (airActive && look != null) look.markVlAir();
+			if (airActive && look != null && eye == 0) look.markVlAir();
 		}
-		prevLiveW = lw;
-		prevLiveH = lh;
-		resetCanopy = false;
-		frame++;
+		prevLiveW[eye] = lw;
+		prevLiveH[eye] = lh;
+		resetCanopy[eye] = false;
+		eyeFrame[eye]++;
 		if (!logged) {
 			logged = true;
 			System.out.println("[mcopt] shade: volumetric light " + lw + "x" + lh + " of " + vw + "x" + vh + " (" + VlConfig.describe() + (look != null ? ", HDR" : ", LDR") + ")");
 		}
-		if (VlConfig.LOG && now - lastLog > 2_000_000_000L) {
+		if (eye == 0 && VlConfig.LOG && now - lastLog > 2_000_000_000L) {
 			lastLog = now;
-			VlNative.canopy(state, CANOPY_OUT);
+			VlNative.canopy(st, CANOPY_OUT);
 			System.out.println(String.format(java.util.Locale.ROOT, "[mcopt] shade: vl canopy %.2f (shadowed %.2f) haze %.5f mist %.5f canopy mist %.5f strength %.2f g %.2f humidity %.2f underwater %b sunY %.3f",
 				MemoryUtil.memGetFloat(CANOPY_OUT), MemoryUtil.memGetFloat(CANOPY_OUT + 4), PARAMS.getFloat(32), PARAMS.getFloat(36), PARAMS.getFloat(76),
 				PARAMS.getFloat(16), PARAMS.getFloat(28), humidity, f.underwater, f.sunDir.y));
 			if (VlConfig.GPU_TIMER) {
-				VlNative.times(state, TIMES_OUT);
+				VlNative.times(st, TIMES_OUT);
 				float m = MemoryUtil.memGetFloat(TIMES_OUT), t = MemoryUtil.memGetFloat(TIMES_OUT + 4), c = MemoryUtil.memGetFloat(TIMES_OUT + 8);
 				System.out.println(String.format(java.util.Locale.ROOT, "[mcopt] shade: vl gpu march %.3f temporal %.3f composite %.3f = %.3f ms (%dx%d of %dx%d, %.0f frames)",
 					m, t, c, m + t + c, lw, lh, width, height, MemoryUtil.memGetFloat(TIMES_OUT + 12)));
@@ -266,7 +277,7 @@ public final class ShadeVl {
 		}
 	}
 
-	private static boolean init(long ctx, boolean hdr) {
+	private static boolean init(long ctx, boolean hdr, int eye) {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			ByteBuffer source = MemoryUtil.memUTF8(VlConfig.source());
 			try {
@@ -274,9 +285,9 @@ public final class ShadeVl {
 				mcopt.metal.shade.ShadeRobust.maybeFail("vl"); // M3.3: dev-only injected failure; inert unset
 				long t0 = mcopt.metal.shade.ShadeCompile.now();
 				long s = VlNative.create(ctx, MemoryUtil.memAddress(source), (VlConfig.LOSSY ? 1 : 0) | (hdr ? 2 : 0), err, ERR);
-				mcopt.metal.shade.ShadeCompile.setup("volumetric light", t0);
+				mcopt.metal.shade.ShadeCompile.setup(eye == 0 ? "volumetric light" : "volumetric light (eye 1)", t0);
 				if (s == 0) throw new IllegalStateException("volumetric light setup: " + MemoryUtil.memUTF8(err));
-				state = s;
+				states[eye] = s;
 				return true;
 			} finally {
 				MemoryUtil.memFree(source);
@@ -325,14 +336,14 @@ public final class ShadeVl {
 	}
 
 	/** Packs VlParams; false when the frame would add nothing (no light and no canopy mist): then no pass runs. */
-	private static boolean pack(ShadeFrame f, ShadeLook look, ClientLevel level, int width, int height, int vw, int vh, float histU, float histV, double dx,
+	private static boolean pack(int eyeIdx, ShadeFrame f, ShadeLook look, ClientLevel level, int width, int height, int vw, int vh, float histU, float histV, double dx,
 		double dy, double dz, float dt, boolean reset) {
 		ByteBuffer b = PARAMS;
 		float sunY = f.sunDir.y;
 		boolean sunLight = f.sky.sunLight;
 		boolean morning = f.dayTime > 0.5f; // dayTime: 0 noon, 0.25 sunset, 0.5 midnight, 0.75 sunrise
 		float rain = f.rain;
-		float hum = humidity(level, SCRATCH_POS.set(Math.floor(f.cameraX), Math.floor(f.cameraY), Math.floor(f.cameraZ)), dt);
+		float hum = humidity(level, SCRATCH_POS.set(Math.floor(f.cameraX), Math.floor(f.cameraY), Math.floor(f.cameraZ)), eyeIdx == 0 ? dt : 0f);
 		// golden hour: the sun below ~30 degrees (sunY 0.5), full below ~6 (with the default 30-degree sun path tilt the sun
 		// never climbs above sunY 0.87)
 		float golden = sunLight ? 1f - smoothstep(0.05f, 0.55f, sunY) : 0f;
@@ -472,7 +483,7 @@ public final class ShadeVl {
 		// integrated server's once-a-second time corrections jumped their phase, and the 0.9 history smeared the curtains into a
 		// uniform glow (weaker shafts than M2); under water the history also follows them faster (they sway with the waves).
 		// mcopt.shade.vl.waterM3=false: M2.1's 0.9 and game time.
-		put(b, VlConfig.TEMPORAL ? (VlConfig.WATER_M3 && f.underwater ? 0.8f : 0.9f) : 0f, reset ? 1f : 0f, frame & 1023, VlConfig.WATER_M3 ? f.waterTime : f.gameTimeSeconds); // temporal
+		put(b, VlConfig.TEMPORAL ? (VlConfig.WATER_M3 && f.underwater ? 0.8f : 0.9f) : 0f, reset ? 1f : 0f, eyeFrame[eyeIdx] & 1023, VlConfig.WATER_M3 ? f.waterTime : f.gameTimeSeconds); // temporal
 		put(b, (float) dx, (float) dy, (float) dz, canopyUp);                            // camDelta
 		// (2026-10-09: the canopy mist x2.5, its uniform glow cut back by the local contrast below: veil4 i4)
 		put(b, 0.7f * VlConfig.look("mcopt.shade.vl.openGain", 1f, 1f), (hdr ? 2.4f : 1.6f) * VlConfig.look("mcopt.shade.vl.canopyGain", 2.5f, 1f),
@@ -484,7 +495,7 @@ public final class ShadeVl {
 		// (air mode: no steps of its own, one march. FT2.8, audit idx 20/23: its documented airTop / airTopH / airRange knobs were
 		// never read by the air march; they are gone. The forest air is bounded by the shade grid's box, about 62-64 blocks in
 		// x/z and -24..+40 blocks in y around the camera, with an 8-block fade at its faces: vl.metal inGrid)
-		put(b, resetCanopy ? 1f : 0f, VlConfig.look("mcopt.shade.vl.mistTopH", 16f, 8f), canopyDown,
+		put(b, resetCanopy[eyeIdx] ? 1f : 0f, VlConfig.look("mcopt.shade.vl.mistTopH", 16f, 8f), canopyDown,
 			air ? 0f : VlConfig.look("mcopt.shade.vl.nearStepsLive", 2f * VlConfig.NEAR_STEPS, VlConfig.NEAR_STEPS));
 		// mist: range, top above the eye (mcopt.shade.vl.mistRange / mistTop, live), extinction on, its scale
 		// (air mode: its extinction 1 x its scattering, mcopt.shade.vl.airExt, live. It only dims the march's own light along the
@@ -531,7 +542,7 @@ public final class ShadeVl {
 		// (veil4 i4: the uniform glow x0.2, a beam at twice its surroundings x1.4, at 3x x1.53; notes/godrays-veil-2026-10-09)
 		// (2.0.1 fix) && !f.underwater: underwater sets air=false, which previously ran 3 wasted vl_veil_* passes when under trees
 		put(b, VlConfig.look("mcopt.shade.vl.hpKeep", 0.2f, 1f), VlConfig.look("mcopt.shade.vl.hpGain", 1.8f, 1f),
-			VlConfig.live("mcopt.shade.vl.hpRadius", 2f), hdr && VlConfig.FOLD && !air && !f.underwater && underTrees() ? VlConfig.look("mcopt.shade.vl.hp", 1f, 0f) : 0f);
+			VlConfig.live("mcopt.shade.vl.hpRadius", 2f), hdr && VlConfig.FOLD && !air && !f.underwater && underTrees(eyeIdx) ? VlConfig.look("mcopt.shade.vl.hp", 1f, 0f) : 0f);
 		// radial (FT2.3): the light direction's vanishing point (homogeneous NDC, scaled to unit size) and the radial blur's taps
 		// on each side (mcopt.shade.vl.radialTaps, live; 0 = off; vl.metal vl_radial)
 		float vm = Math.max(Math.max(Math.abs(clip.x), Math.abs(clip.y)), Math.max(Math.abs(clip.w), 1e-6f));
@@ -582,12 +593,13 @@ public final class ShadeVl {
 		// mcopt.shade.vl.airGridAll, live)
 		// (FT2.7, audit idx 22: by the WORLD cell z mod 4, not the grid's own z: steady flight along z at a speed in step with
 		// frame & 3 left some world slices never refreshed, stripes of stale forest air every 8 blocks)
-		boolean gridAll = reset || cell != lastCell || VlConfig.live("mcopt.shade.vl.airGridAll", 0f) > 0.5f;
-		lastCell = cell;
+		boolean gridAll = reset || cell != lastCell[eyeIdx] || VlConfig.live("mcopt.shade.vl.airGridAll", 0f) > 0.5f;
+		lastCell[eyeIdx] = cell;
 		// (2.0.1 opt) 8 smooth z-slice rounds by day (1/8 grid per frame), every 2nd frame at night (16 frames full cycle)
+		int ef = eyeFrame[eyeIdx];
 		float gridRound = gridAll ? -1f
-			: (!sunLight && (frame & 1) == 1) ? 8f
-			: (float) Math.floorMod((sunLight ? (long) frame : (long) (frame >> 1)) - cz, 8L);
+			: (!sunLight && (ef & 1) == 1) ? 8f
+			: (float) Math.floorMod((sunLight ? (long) ef : (long) (ef >> 1)) - cz, 8L);
 		put(b, VlConfig.live("mcopt.shade.vl.airBase", 0f), VlConfig.live("mcopt.shade.vl.airG", 0.45f), VlConfig.live("mcopt.shade.vl.airIso", 0.2f), gridRound);
 		// air5 (FT2.6): the forest air's fade-out with the distance from the camera (blocks: mcopt.shade.vl.airFar0 / airFar1, live;
 		// 0 = none, FT2.5)
@@ -646,9 +658,9 @@ public final class ShadeVl {
 	 * only acts under trees, so its three small passes (~0.1 ms, pricevl2) are skipped in the open; it rises over ~1.5 s when
 	 * the camera steps under trees, so starting a frame late is invisible (the fold skips it once while the veil is stale).
 	 */
-	private static boolean underTrees() {
-		if (state == 0) return false;
-		VlNative.canopy(state, CANOPY_OUT);
+	private static boolean underTrees(int eye) {
+		if (states[eye] == 0) return false;
+		VlNative.canopy(states[eye], CANOPY_OUT);
 		return Math.max(MemoryUtil.memGetFloat(CANOPY_OUT), VlConfig.live("mcopt.shade.vl.canopyMin", 0f)) > 0.005f || VlConfig.CANOPY > 0.005f;
 	}
 

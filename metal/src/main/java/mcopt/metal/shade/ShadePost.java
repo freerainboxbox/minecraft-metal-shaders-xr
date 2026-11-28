@@ -145,14 +145,15 @@ public final class ShadePost {
 	private static long psoUpscale, outScaled;
 	private static int outScaledWidth, outScaledHeight;
 	private static final ByteBuffer UPSCALE_PARAMS = ByteBuffer.allocateDirect(16).order(ByteOrder.LITTLE_ENDIAN);
-	private static final long[] hdr = new long[2];
+	private static final long[] hdr = new long[4];
 	private static long[] bloomLevels = new long[0], bloomAccum = new long[0];
 	private static int width, height, frame, bloomWidth, bloomHeight;
+	private static final int[] eyeFrame = new int[2];
 	/** World passes are being redirected (between LevelRenderer.render HEAD and the tone map). */
 	private static boolean world;
 	private static boolean bridgeOpen, bridgeUsed;
 	/** This HDR target pair has had a frame finished into it since its allocation (prevScene is readable next frame). */
-	private static boolean prevWritten;
+	private static final boolean[] prevWritten = new boolean[2];
 	private static @Nullable GpuTexture mainColor;
 	private static @Nullable Object encoder;
 	private static long enc;
@@ -181,9 +182,19 @@ public final class ShadePost {
 	private ShadePost() {
 	}
 
+	private static long currentHdr() {
+		int e = ShadeStereo.eyeIndex();
+		return hdr[e * 2 + (eyeFrame[e] & 1)];
+	}
+
+	private static long prevHdr() {
+		int e = ShadeStereo.eyeIndex();
+		return hdr[e * 2 + ((eyeFrame[e] + 1) & 1)];
+	}
+
 	/** The HDR world target of this frame (MTLTexture), or 0 outside HDR mode or before the first frame. */
 	public static long sceneTexture() {
-		return ShadeConfig.HDR && initialized ? hdr[frame & 1] : 0;
+		return ShadeConfig.HDR && initialized ? currentHdr() : 0;
 	}
 
 	/**
@@ -303,7 +314,18 @@ public final class ShadePost {
 		int w = color.getWidth(0), h = color.getHeight(0);
 		boolean resized = w != width || h != height || hdr[0] == 0;
 		if (resized) resize(w, h);
+		int eye = ShadeStereo.eyeIndex();
+		if (eye == 1 && hdr[2] == 0) {
+			if (mcopt.metal.shade.taa.ShadeTaa.ON) {
+				hdr[2] = hdr[3] = hdr[0];
+			} else {
+				hdr[2] = ShadeRender.texture(ShadeConfig.HDR_FORMAT, w, h, false, "mcopt shade: HDR world R A");
+				hdr[3] = ShadeRender.texture(ShadeConfig.HDR_FORMAT, w, h, false, "mcopt shade: HDR world R B");
+				prevWritten[1] = false;
+			}
+		}
 		frame++;
+		eyeFrame[eye]++;
 		mainColor = color;
 		worldDepth = main.getDepthTexture();
 		world = true;
@@ -313,9 +335,9 @@ public final class ShadePost {
 		vlLight = vlDist = 0;
 		liveWidth = w;
 		liveHeight = h;
-		long prevScene = hdr[(frame + 1) & 1];
+		long prevScene = prevHdr();
 		// last frame's HDR target holds a finished frame unless both were just (re)allocated
-		boolean prevValid = !resized && prevWritten;
+		boolean prevValid = !resized && prevWritten[eye];
 		mcopt.metal.shade.taa.ShadeTaa taa = taa();
 		if (taa != null) {
 			// TAAU: the world draws into the live sub-rect; last frame's finished image is the TAA history (output size, whole
@@ -326,7 +348,7 @@ public final class ShadePost {
 			long history = taa.history();
 			if (history != 0) prevScene = history;
 			prevValid = history != 0 && taa.historyValid();
-		} else if (hdr[0] == hdr[1]) {
+		} else if (hdr[eye * 2] == hdr[eye * 2 + 1]) {
 			// one HDR target (TAA on) but no TAA this frame: there is no last frame's image (never this frame's own target)
 			prevScene = 0;
 			prevValid = false;
@@ -344,12 +366,16 @@ public final class ShadePost {
 	private static void resize(int w, int h) {
 		retire(hdr[0]);
 		if (hdr[1] != hdr[0]) retire(hdr[1]);
-		prevWritten = false;
+		if (hdr[2] != 0 && hdr[2] != hdr[0]) retire(hdr[2]);
+		if (hdr[3] != 0 && hdr[3] != hdr[0] && hdr[3] != hdr[2]) retire(hdr[3]);
+		hdr[2] = hdr[3] = 0;
+		prevWritten[0] = prevWritten[1] = false;
 		width = w;
 		height = h;
 		hdr[0] = ShadeRender.texture(ShadeConfig.HDR_FORMAT, w, h, false, "mcopt shade: HDR world A");
 		// under TAAU last frame's image is the TAA history (prevScene), so one HDR world target does (19-47 MB less)
 		hdr[1] = mcopt.metal.shade.taa.ShadeTaa.ON ? hdr[0] : ShadeRender.texture(ShadeConfig.HDR_FORMAT, w, h, false, "mcopt shade: HDR world B");
+		if (mcopt.metal.shade.taa.ShadeTaa.ON) hdr[2] = hdr[3] = hdr[0];
 		sizeBloom(w, h);
 		ShadeFrameUpdater.LOOK.snapExposure();
 		System.out.println("[mcopt] shade: HDR targets " + w + "x" + h + ", bloom " + bloomLevels.length + " levels");
@@ -430,7 +456,7 @@ public final class ShadePost {
 				motionTarget = ShadeRender.texture(ShadeRender.RG11B10F, w, h, false, "mcopt motion blur");
 				motionW = w; motionH = h; motionFormat = ShadeRender.RG11B10F;
 			}
-			boolean resolved = scene != hdr[frame & 1];
+			boolean resolved = scene != currentHdr();
 			MOTION_PARAMS.clear();
 			MOTION_PARAMS.putFloat(strength).putFloat(resolved ? 1f : (float)liveWidth/w)
 				.putFloat(resolved ? 1f : (float)liveHeight/h).putFloat(resolved ? 1f : 0f)
@@ -547,9 +573,9 @@ public final class ShadePost {
 		// loaded: the game's 'Main' pass right after it then continues the same encoder instead of storing the HDR target and
 		// loading it again (and the dummy depth's load + store). mcopt.shade.dh.mergeMain=false: on its own depth, as FT2.7
 		if (dhComposite && worldDepth != null && DH_MERGE_MAIN)
-			return new MetalHooks.Redirect(new long[] {hdr[frame & 1]}, clears, width, height, MetalBridge.textureHandle(worldDepth),
+			return new MetalHooks.Redirect(new long[] {currentHdr()}, clears, width, height, MetalBridge.textureHandle(worldDepth),
 				MetalHooks.Redirect.NO_CLEAR, null, formats);
-		return MetalHooks.Redirect.formats(new long[] {hdr[frame & 1]}, clears, width, height, formats);
+		return MetalHooks.Redirect.formats(new long[] {currentHdr()}, clears, width, height, formats);
 	}
 
 	/**
@@ -579,7 +605,7 @@ public final class ShadePost {
 		long main = MetalBridge.textureHandle(mainColor);
 		mcopt.metal.shade.dims.DimsDebug.note("bridge encode (HDR -> main)");
 		applyPendingClear();
-		pass(psoEncode, main, ShadeRender.DONT_CARE, new long[] {hdr[frame & 1]}, null, "mcopt shade: DH bridge encode");
+		pass(psoEncode, main, ShadeRender.DONT_CARE, new long[] {currentHdr()}, null, "mcopt shade: DH bridge encode");
 	}
 
 	/**
@@ -595,7 +621,7 @@ public final class ShadePost {
 		// every frame where nothing else draws (the End + DH grey checkerboard / coloured noise, SKYDIMS.md 6.6 and M3.3).
 		if (clear != null && mcopt.metal.shade.dims.DimsDebug.dhClear()) {
 			float[] h = ShadeFrameUpdater.LOOK.ldrToHdr(clear[0], clear[1], clear[2]);
-			MetalBridge.renderBegin(enc, new long[] {hdr[frame & 1]}, new float[][] {{h[0], h[1], h[2], clear[3]}}, 0, false, 0f, width, height);
+			MetalBridge.renderBegin(enc, new long[] {currentHdr()}, new float[][] {{h[0], h[1], h[2], clear[3]}}, 0, false, 0f, width, height);
 			mcopt.metal.shade.dims.DimsDebug.note("main's pending clear applied to the HDR target");
 		}
 	}
@@ -604,7 +630,7 @@ public final class ShadePost {
 		bridgeOpen = false;
 		long main = MetalBridge.textureHandle(mainColor);
 		mcopt.metal.shade.dims.DimsDebug.note("bridge decode (main -> HDR)");
-		pass(psoDecode, hdr[frame & 1], ShadeRender.LOAD, new long[] {main}, null, "mcopt shade: DH bridge decode");
+		pass(psoDecode, currentHdr(), ShadeRender.LOAD, new long[] {main}, null, "mcopt shade: DH bridge decode");
 	}
 
 	// ---- before the hand: hooks, bloom, exposure, tone map ---------------------------------------------------------------
@@ -615,10 +641,11 @@ public final class ShadePost {
 		if (bridgeOpen) closeBridge();
 		mcopt.metal.shade.dims.DimsDebug.endFrame(); // M3.3 dev
 		// M3: this frame's entity draws -> the next frame's near shadow cascade
-		if (mcopt.metal.shade.shadow.EntityCasters.ON) mcopt.metal.shade.shadow.EntityCasters.commit(enc);
+		if (mcopt.metal.shade.shadow.EntityCasters.ON && !ShadeStereo.isSecondEye()) mcopt.metal.shade.shadow.EntityCasters.commit(enc);
 		if (mainColor == null) return;
-		prevWritten = true;
-		long scene = hdr[frame & 1], prev = hdr[0] != hdr[1] ? hdr[(frame + 1) & 1] : 0;
+		int eye = ShadeStereo.eyeIndex();
+		prevWritten[eye] = true;
+		long scene = currentHdr(), prev = hdr[eye * 2] != hdr[eye * 2 + 1] ? prevHdr() : 0;
 		ShadeRender.resource(2, scene);
 		GpuTexture depthTexture = worldDepth != null ? worldDepth : main.getDepthTexture();
 		long depth = 0;
@@ -689,7 +716,7 @@ public final class ShadePost {
 			}
 		}
 		// the bloom pyramid follows the output image (constant under dynamic resolution)
-		if (scene != hdr[frame & 1]) sizeBloom(ShadeRender.width(scene), ShadeRender.height(scene));
+		if (scene != currentHdr()) sizeBloom(ShadeRender.width(scene), ShadeRender.height(scene));
 		else sizeBloom(width, height);
 		float bloomNorm = 0f, w0 = 0f;
 		int n = bloomLevels.length;
@@ -837,6 +864,7 @@ public final class ShadePost {
 				: (dimsPass && psoFinalXdrDims != 0 ? psoFinalXdrDims : lean ? psoFinalXdrLean : psoFinalXdr);
 			mcopt.metal.shade.dims.ShadeXdr.finalPass(enc, finalPso, finalTarget, xdrExcess, TMP7, params,
 				fullHdr ? "mcopt shade: final (full HDR)" : "mcopt shade: final (XDR)");
+			if (ShadeStereo.inEye()) ShadeStereo.captureEyeXdr(enc, xdrExcess, format, fullHdr);
 		} else {
 			pass(dimsPass && psoFinalDims != 0 ? psoFinalDims : lean && psoFinalLean != 0 ? psoFinalLean : psoFinal, finalTarget, ShadeRender.DONT_CARE, TMP7,
 				params, "mcopt shade: final");
@@ -848,14 +876,16 @@ public final class ShadePost {
 			TMP1[0] = outScaled;
 			passPlain(psoUpscale, mainHandle, ShadeRender.DONT_CARE, TMP1, UPSCALE_PARAMS, false, "mcopt shade: upscale");
 		}
-		if (fullHdr) mcopt.metal.shade.dims.ShadeXdr.fullFrame(enc, xdrExcess, mainHandle);
+		if (fullHdr && !ShadeStereo.inEye()) mcopt.metal.shade.dims.ShadeXdr.fullFrame(enc, xdrExcess, mainHandle);
 		// after the final pass: the kernel advances ShadeGpu.exposure.x to next frame's value, and everything this frame
 		// (world, TAA history, haze and VL in the final pass, Purkinje) must use this frame's
-		// (2.0.1 opt) fuse 2x2 strided histogram + exposure reduce into one serial compute encoder
+		// In 3D stereo, skip exposure advance on eye 0 so both eyes share the exact same exposure and adapt once per frame.
 		long histSrc = histogramSource;
 		histogramSource = 0;
-		if (encoder != null && MetalBridge.tracing(encoder)) System.out.println("mcopt-metal trace: shade pass 'mcopt shade: histogram + exposure'");
-		ShadeRender.exposureRun(enc, histSrc != 0 ? psoHistogram : 0, psoExposure, histSrc);
+		if (!(ShadeStereo.inEye() && ShadeStereo.eyeIndex() == 0)) {
+			if (encoder != null && MetalBridge.tracing(encoder)) System.out.println("mcopt-metal trace: shade pass 'mcopt shade: histogram + exposure'");
+			ShadeRender.exposureRun(enc, histSrc != 0 ? psoHistogram : 0, psoExposure, histSrc);
+		}
 		vlLight = vlDist = 0;
 	}
 

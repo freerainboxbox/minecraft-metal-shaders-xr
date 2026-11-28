@@ -114,6 +114,9 @@ public final class ShadeClouds {
 	private static int lastChecker = -1;
 	private static float lastBase = Float.NaN, lastThickness = -1f, lastCells = -1f, lastBillows = -1f;
 	private static boolean lastDome, lastShadows;
+	/** Stereo eye 1 reuses eye 0's screen-only flags and snap state (skipping shadow map and reflection dome). */
+	private static int lastScreenFlags;
+	private static boolean lastSnap;
 
 	/**
 	 * (1.1) The game's cloud texture uploaded as a mask (mc_clouds_vanilla): the blocky style then draws vanilla's own cloud
@@ -164,6 +167,34 @@ public final class ShadeClouds {
 	 * ctx/enc: the backend context and the frame's native encoder.
 	 */
 	public static void update(long ctx, long enc, ShadeFrame f, ByteBuffer look) {
+		if (mcopt.metal.shade.ShadeStereo.isSecondEye()) {
+			if (!wasActive || failed || state == 0) {
+				active = false;
+				over = false;
+				PARAMS.packLook(look, false);
+				return;
+			}
+			try {
+				boolean eye1New = CloudNative.setEye(state, ctx, 1) != 0;
+				CloudParams p = PARAMS;
+				p.reset = lastSnap || eye1New;
+				p.shadowUpdate = false;
+				p.pack(PACKED, f, WEATHER);
+				CloudNative.render(enc, state, MemoryUtil.memAddress(PACKED), CloudParams.SIZE, lastScreenFlags);
+				CloudNative.outputs(state, OUT);
+				ShadeRender.resource(RESOURCE_SCREEN, MemoryUtil.memGetAddress(OUT + 16));
+				active = true;
+				over = f.cameraY > p.base - 48.0;
+				PARAMS.packLook(look, true);
+			} catch (Throwable t) {
+				failed = true;
+				active = false;
+				System.out.println("[mcopt] shade: clouds eye 1 failed, vanilla clouds from now on: " + t);
+				t.printStackTrace();
+				PARAMS.packLook(look, false);
+			}
+			return;
+		}
 		active = false;
 		over = false;
 		userOff = false;
@@ -348,6 +379,9 @@ public final class ShadeClouds {
 				if ((dev & CloudConfig.DEV_NO_SCREEN) != 0) flags &= ~2;   // pricing: no march / resolve (the consumers read the old history)
 				if ((dev & CloudConfig.DEV_NO_MAPS) != 0) flags &= ~(1 | 4 | 128); // pricing: no shadow map / dome pass
 			}
+			lastSnap = p.reset;
+			lastScreenFlags = flags & (2 | 16 | 32 | 64);
+			CloudNative.setEye(state, ctx, 0);
 			CloudNative.render(enc, state, MemoryUtil.memAddress(PACKED), CloudParams.SIZE, flags);
 			if ((flags & 4) != 0) {
 				if ((flags & 128) != 0) {

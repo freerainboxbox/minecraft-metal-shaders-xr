@@ -49,7 +49,7 @@ abstract class ShadeTaaGameRendererMixin {
 	// The first device call in render() clears the main target: the world target takes its place from there on.
 	@Inject(method = "render", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/RenderSystem;getDevice()Lcom/mojang/renderpearl/api/device/GpuDevice;", ordinal = 0))
 	private void mcopt$taaBeginWorld(CallbackInfo ci) {
-		if (!ShadeTaa.ON || !this.gameRenderState.shouldRenderLevel) return;
+		if (!ShadeTaa.ON || !this.gameRenderState.shouldRenderLevel || mcopt.metal.shade.ShadeStereo.frameActive()) return;
 		ShadeTaa taa = ShadeTaa.get();
 		if (taa == null) return;
 		this.mcopt$taaFull = this.mainRenderTarget;
@@ -59,7 +59,15 @@ abstract class ShadeTaaGameRendererMixin {
 	// The world is drawn and its depth is still there (the hand pass clears it next): resolve, and give the main target back.
 	@Inject(method = "render3dHud", at = @At("HEAD"))
 	private void mcopt$taaResolve(CallbackInfo ci) {
-		if (this.mcopt$taaFull == null) return;
+		if (this.mcopt$taaFull == null) {
+			if (!mcopt.metal.shade.ShadeStereo.inEye()) return;
+			RenderTarget eyeTarget = mcopt.metal.shade.ShadeStereo.currentEyeTarget();
+			if (eyeTarget == null) return;
+			this.mainRenderTarget = eyeTarget;
+			ShadeTaa taa = ShadeTaa.get();
+			if (taa != null && taa.swapped()) taa.resolve(eyeTarget);
+			return;
+		}
 		this.mainRenderTarget = this.mcopt$taaFull;
 		this.mcopt$taaFull = null;
 		// M2's HDR post chain resolved it already (ShadePost.beforeHand, right before this call) and tone-mapped into main
@@ -90,6 +98,9 @@ abstract class ShadeTaaGameRendererMixin {
 	// The projection every world draw uses (jittered, view bobbing applied), for reprojection.
 	@Inject(method = "renderLevel", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/RenderSystem;setProjectionMatrix(Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Lcom/mojang/blaze3d/ProjectionType;)V"))
 	private void mcopt$taaCamera(CallbackInfo ci, @Local Matrix4f projectionMatrix, @Local CameraRenderState cameraState) {
-		if (this.mcopt$taaFull != null) ShadeTaa.get().camera(projectionMatrix, cameraState.viewRotationMatrix, cameraState.pos);
+		if (this.mcopt$taaFull != null || mcopt.metal.shade.ShadeStereo.inEye()) {
+			ShadeTaa taa = ShadeTaa.get();
+			if (taa != null && taa.swapped()) taa.camera(projectionMatrix, cameraState.viewRotationMatrix, cameraState.pos);
+		}
 	}
 }

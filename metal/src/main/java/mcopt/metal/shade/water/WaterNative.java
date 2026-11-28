@@ -38,6 +38,7 @@ final class WaterNative {
 	private static final MethodHandle SET_PYR = fn("mc_water_set_pyr", false, null, JAVA_LONG, JAVA_LONG, JAVA_LONG);
 	private static final MethodHandle WAVES_DONE = fn("mc_water_waves_done", false, null, JAVA_LONG, JAVA_LONG);
 	private static final MethodHandle WAVES_KEEP = fn("mc_water_waves_keep", true, null, JAVA_LONG);
+	private static final MethodHandle RESET_CAPTURE = fn("mc_water_reset_capture", true, null, JAVA_LONG);
 
 	private WaterNative() {
 	}
@@ -66,4 +67,5 @@ final class WaterNative {
 	static void setPyr(long state, long pso, long pso2) { try { SET_PYR.invokeExact(state, pso, pso2); } catch (Throwable t) { throw rethrow(t); } }
 	static void wavesKeep(long state) { try { WAVES_KEEP.invokeExact(state); } catch (Throwable t) { throw rethrow(t); } }
 	static void wavesDone(long enc, long state) { try { WAVES_DONE.invokeExact(enc, state); } catch (Throwable t) { throw rethrow(t); } }
+	static void resetCapture(long state) { try { RESET_CAPTURE.invokeExact(state); } catch (Throwable t) { throw rethrow(t); } }
 }

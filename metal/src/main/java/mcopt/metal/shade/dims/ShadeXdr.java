@@ -259,6 +259,18 @@ public final class ShadeXdr {
 		}
 	}
 
+	/** Registers an already-composed highlights excess texture (used by 3D SBS after stitching both eyes). */
+	public static void setFrame(long enc, long texture) {
+		if (frame == null) return;
+		try {
+			var mc = net.minecraft.client.Minecraft.getInstance();
+			var screen = mc != null ? mc.gui.screen() : null;
+			frame.invokeExact(enc, screen != null && !(screen instanceof net.minecraft.client.gui.screens.ChatScreen) ? 0L : texture);
+		} catch (Throwable t) {
+			throw new IllegalStateException("XDR frame registration", t);
+		}
+	}
+
 	/** A full-screen pipeline with two color targets (the final pass: main RGBA8 + the RG11B10F excess). */
 	public static long pipeline2(long ctx, long library, String vertex, String fragment, int format0, int format1) {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -290,7 +302,10 @@ public final class ShadeXdr {
 			var screen = mc != null ? mc.gui.screen() : null;
 			// Full-scene registration happens after output upscaling has completed. Until
 			// then, never let the presenter treat the complete world image as excess.
-			frame.invokeExact(enc, fullScene() || screen != null && !(screen instanceof net.minecraft.client.gui.screens.ChatScreen) ? 0L : t1);
+			// In 3D SBS eye passes, ShadeStereo stitches both eyes' XDR targets before registering.
+			if (!mcopt.metal.shade.ShadeStereo.inEye()) {
+				frame.invokeExact(enc, fullScene() || screen != null && !(screen instanceof net.minecraft.client.gui.screens.ChatScreen) ? 0L : t1);
+			}
 		} catch (RuntimeException | Error e) {
 			throw e;
 		} catch (Throwable th) {
