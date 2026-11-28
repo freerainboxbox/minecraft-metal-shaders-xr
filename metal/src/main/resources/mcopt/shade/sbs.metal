@@ -39,15 +39,70 @@ fragment half4 sbs_xdr_fs(SbsFsOut in [[stage_in]], texture2d<half> leftEye [[te
 	return right ? rightEye.sample(sbsLinearClamp, uv) : leftEye.sample(sbsLinearClamp, uv);
 }
 
-// Duplicates the premultiplied-alpha GUI texture onto both eye halves with horizontal depth parallax.
-// p.x = hudShiftU (positive pushes deeper behind screen plane), p.y = swapSign (+1 normal, -1 swapped), p.z = opaque (1 = no world behind).
-fragment float4 sbs_hud_fs(SbsFsOut in [[stage_in]], texture2d<float> gui [[texture(0)]], constant float4 &p [[buffer(0)]]) {
+struct SbsHudParams {
+	float4 p; // x = hudShiftU, y = swapSign (+1 normal, -1 swapped), z = opaque (1 = no world behind), w = cursorScale (0 = hidden)
+	float4 c; // x = cursorU, y = cursorV, z = guiW (px), w = guiH (px)
+};
+
+// Exact Euclidean signed distance to a 7-vertex simple polygon (negative inside, positive outside).
+static inline float sbsSdPoly7(float2 p, thread const float2 *v) {
+	float d = dot(p - v[0], p - v[0]);
+	float s = 1.0;
+	for (int i = 0, j = 6; i < 7; j = i, i++) {
+		float2 e = v[j] - v[i];
+		float2 w = p - v[i];
+		float2 b = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+		d = min(d, dot(b, b));
+		bool3 c = bool3(p.y >= v[i].y, p.y < v[j].y, e.x * w.y > e.y * w.x);
+		if (all(c) || all(!c)) s = -s;
+	}
+	return s * sqrt(d);
+}
+
+// Crisp anti-aliased arrow pointer with white outline and soft drop shadow (premultiplied RGBA), hotspot at q = (0, 0).
+static inline float4 sbsCursor(float2 q, float scale) {
+	if (q.x < -3.0 || q.x > 14.5 || q.y < -3.0 || q.y > 22.5) return float4(0.0);
+	const float2 v[7] = {
+		float2(0.0, 0.0),
+		float2(0.0, 15.6),
+		float2(3.6, 12.1),
+		float2(6.3, 18.4),
+		float2(8.5, 17.45),
+		float2(5.8, 11.2),
+		float2(11.1, 11.2)
+	};
+	float sd = sbsSdPoly7(q, v);
+	float aa = 0.65 / max(scale, 1.0);
+	float sdSh = sbsSdPoly7(q - float2(0.75, 1.25), v);
+	float shA = smoothstep(2.4, 0.2, sdSh) * 0.35;
+	float outerA = smoothstep(1.25 + aa, 1.25 - aa, sd);
+	float innerA = smoothstep(aa, -aa, sd);
+	float3 rgb = float3(1.0 - innerA);
+	float4 cur = float4(rgb * outerA, outerA);
+	return cur + float4(0.0, 0.0, 0.0, shA) * (1.0 - cur.a);
+}
+
+// Duplicates the premultiplied-alpha GUI texture onto both eye halves with horizontal depth parallax and optional stereo cursor.
+fragment float4 sbs_hud_fs(SbsFsOut in [[stage_in]], texture2d<float> gui [[texture(0)]], constant SbsHudParams &uParams [[buffer(0)]]) {
+	float4 p = uParams.p;
 	bool right = in.uv.x >= 0.5;
 	float u = right ? (in.uv.x - 0.5) * 2.0 : in.uv.x * 2.0;
 	// Positive shift moves the left eye's GUI left (+u sample) and the right eye's GUI right (-u sample) -> deeper.
 	float dir = (right ? -1.0 : 1.0) * p.y;
 	float us = u + p.x * dir;
-	if (us < 0.0 || us > 1.0) return p.z > 0.5 ? float4(0.0, 0.0, 0.0, 1.0) : float4(0.0);
-	float4 g = gui.sample(sbsLinearClamp, float2(us, in.uv.y));
-	return p.z > 0.5 ? float4(g.rgb, 1.0) : g;
+	float4 g;
+	if (us < 0.0 || us > 1.0) {
+		g = p.z > 0.5 ? float4(0.0, 0.0, 0.0, 1.0) : float4(0.0);
+	} else {
+		g = gui.sample(sbsLinearClamp, float2(us, in.uv.y));
+		if (p.z > 0.5) g = float4(g.rgb, 1.0);
+	}
+	if (p.w > 0.0) {
+		float2 q = (float2(us, in.uv.y) - uParams.c.xy) * uParams.c.zw / p.w;
+		float4 cur = sbsCursor(q, p.w);
+		if (cur.a > 0.0) {
+			g = cur + g * (1.0 - cur.a);
+		}
+	}
+	return g;
 }
