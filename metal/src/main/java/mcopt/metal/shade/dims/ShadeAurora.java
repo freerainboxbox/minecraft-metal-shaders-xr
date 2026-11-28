@@ -53,8 +53,9 @@ public final class ShadeAurora {
 			: Math.max(0.1f, Math.min(1f, user * (mcopt.metal.shade.taa.TaaConfig.ENABLED ? mcopt.metal.shade.taa.TaaConfig.SCALE : 1f)));
 	}
 
-	private static long library, pipeline, texture;
-	private static int width, height;
+	private static long library, pipeline;
+	private static final long[] textures = new long[2];
+	private static final int[] widths = new int[2], heights = new int[2];
 	private static boolean failed, want;
 	private static long frame;
 	private static final List<long[]> retired = new ArrayList<>();
@@ -109,14 +110,15 @@ public final class ShadeAurora {
 			int[] outSize = mcopt.metal.shade.ShadeOutput.current(window.getWidth(), window.getHeight());
 			float scale = scale(); // (1.1) live
 			int w = Math.max(16, Math.round(outSize[0] * scale)), h = Math.max(16, Math.round(outSize[1] * scale));
-			if (texture == 0 || w != width || h != height) {
-				if (texture != 0) retired.add(new long[] {texture, frame + 8});
-				texture = ShadeRender.texture(ShadeRender.RG11B10F, w, h, false, "mcopt shade: aurora");
-				width = w;
-				height = h;
+			int eye = mcopt.metal.shade.ShadeStereo.eyeIndex();
+			if (textures[eye] == 0 || w != widths[eye] || h != heights[eye]) {
+				if (textures[eye] != 0) retired.add(new long[] {textures[eye], frame + 12});
+				textures[eye] = ShadeRender.texture(ShadeRender.RG11B10F, w, h, false, eye == 0 ? "mcopt shade: aurora" : "mcopt shade: aurora R");
+				widths[eye] = w;
+				heights[eye] = h;
 			}
-			ShadeRender.pass(enc, pipeline, texture, ShadeRender.DONT_CARE, null, null, "mcopt shade: aurora");
-			ShadeRender.resource(RESOURCE, texture);
+			ShadeRender.pass(enc, pipeline, textures[eye], ShadeRender.DONT_CARE, null, null, "mcopt shade: aurora");
+			ShadeRender.resource(RESOURCE, textures[eye]);
 		} catch (Throwable t) {
 			failed = true;
 			want = false;

@@ -32,7 +32,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class ShadeTaaCameraMixin {
 	@Inject(method = "extractRenderState", at = @At("TAIL"))
 	private void mcopt$taaJitter(CameraRenderState cameraState, DeltaTracker deltaTracker, CallbackInfo ci) {
-		if (!ShadeTaa.ON) return;
+		if (!ShadeTaa.ON || mcopt.metal.shade.ShadeStereo.active()) return;
 		ShadeTaa taa = ShadeTaa.get();
 		if (taa != null) taa.jitter(cameraState.projectionMatrix);
 	}

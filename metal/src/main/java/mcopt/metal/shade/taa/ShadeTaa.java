@@ -78,7 +78,9 @@ public final class ShadeTaa {
 	private static boolean drsLast = TaaConfig.DRS;
 
 	private final Object encoder;
-	private final long ctx, enc, taa;
+	private final long ctx, enc;
+	private final long[] taa = new long[2];
+	private int eye;
 	private final RenderTarget world = new MainTarget(1, 1);
 	/** The game's real main target while the world target stands in for it (output size): where M2's final pass writes. */
 	private @Nullable RenderTarget output;
@@ -94,15 +96,18 @@ public final class ShadeTaa {
 	}
 	private int frame;
 	private float jitterX, jitterY;
-	private boolean jittered, swapped, reset = true;
-	private final Matrix4f viewProj = new Matrix4f(), invViewProj = new Matrix4f(), prevViewProj = new Matrix4f(), reprojection = new Matrix4f();
+	private boolean jittered, swapped;
+	private final boolean[] reset = {true, true};
+	private final Matrix4f viewProj = new Matrix4f(), invViewProj = new Matrix4f(), reprojection = new Matrix4f();
+	private final Matrix4f[] prevViewProj = {new Matrix4f(), new Matrix4f()};
 	private final Matrix4f scratchMat = new Matrix4f(), scratchProj = new Matrix4f();
 	/** (FT2.8, audit idx 64) reprojection x invViewProj, multiplied in double: TaaParams.reproj. */
 	private final org.joml.Matrix4d combinedD = new org.joml.Matrix4d(), invD = new org.joml.Matrix4d();
 	private final Matrix4f combined = new Matrix4f();
-	private @Nullable Vec3 position, prevPosition;
+	private @Nullable Vec3 position;
+	private final @Nullable Vec3[] prevPosition = new Vec3[2];
 	private @Nullable Object level;
-	private long lastResolve;
+	private final long[] lastResolve = new long[2];
 	private float lastLogged;
 	/** History rescale this frame: exposure now / exposure when the history was made (M2's eye adaptation), 1 without. */
 	private float historyRescale = 1f;
@@ -111,7 +116,29 @@ public final class ShadeTaa {
 		this.encoder = encoder;
 		this.ctx = MetalBridge.ctx(encoder);
 		this.enc = MetalBridge.enc(encoder);
-		this.taa = taa;
+		this.taa[0] = taa;
+	}
+
+	/** Selects the active stereo eye (0 = left/2D, 1 = right), lazily creating eye 1's independent history on first use. */
+	public void setEye(int eye) {
+		int e = eye == 1 ? 1 : 0;
+		if (e == 1 && this.taa[1] == 0) {
+			ByteBuffer source = MemoryUtil.memUTF8(TaaConfig.source());
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				long err = stack.nmalloc(1, 4096);
+				long t1 = TaaNative.create(this.ctx, MemoryUtil.memAddress(source), (hdrInput ? 1 : 0) | (TaaConfig.LOSSY ? 2 : 0) | (TaaConfig.DEBUG != 0 ? 4 : 0), err, 4096);
+				if (t1 == 0) throw new IllegalStateException(MemoryUtil.memUTF8(err));
+				this.taa[1] = t1;
+				if (this.outWidth > 0 && this.outHeight > 0) TaaNative.resize(t1, this.ctx, this.outWidth, this.outHeight);
+				this.reset[1] = true;
+			} catch (Throwable t) {
+				System.out.println("[mcopt] shade: TAA eye 1 setup failed: " + t);
+				e = 0;
+			} finally {
+				MemoryUtil.memFree(source);
+			}
+		}
+		this.eye = e;
 	}
 
 	/** M3.3: whether TAAU's setup failed (it then never runs this session: the render resolution choice has no effect). */
@@ -201,6 +228,12 @@ public final class ShadeTaa {
 	public void jitter(Matrix4f projection) {
 		this.jittered = false;
 		if (this.outWidth == 0) return; // no world target yet: the first resolve starts the history anyway
+		if (this.eye == 1) {
+			// Second stereo eye: reuse eye 0's DRS scale and Halton phase so both eyes match identically
+			this.scratchMat.translation(2 * this.jitterX / this.width, 2 * this.jitterY / this.height, 0).mul(projection, projection);
+			this.jittered = true;
+			return;
+		}
 		// M3.1: a resolution the player fixed in the pause menu (ShadeResolution) wins over the preset's dynamic resolution
 		float chosen = mcopt.metal.shade.ShadeResolution.scale(this.outHeight);
 		this.lastAuto = chosen <= 0f;
@@ -294,9 +327,10 @@ public final class ShadeTaa {
 		this.world.resize(this.allocWidth, this.allocHeight);
 		// Everything the level renderer pairs with the main target (entity outlines, post chains) matches the world target.
 		Minecraft.getInstance().levelRenderer.resize(this.allocWidth, this.allocHeight);
-		TaaNative.resize(this.taa, this.ctx, this.outWidth, this.outHeight);
+		TaaNative.resize(this.taa[0], this.ctx, this.outWidth, this.outHeight);
+		if (this.taa[1] != 0) TaaNative.resize(this.taa[1], this.ctx, this.outWidth, this.outHeight);
 		this.updateSize();
-		this.reset = true;
+		this.reset[0] = this.reset[1] = true;
 		System.out.println(String.format("[mcopt] shade: TAA %dx%d -> %dx%d (world targets %dx%d)", this.width, this.height, this.outWidth, this.outHeight,
 			this.allocWidth, this.allocHeight));
 	}
@@ -343,12 +377,13 @@ public final class ShadeTaa {
 	/** Whether the world target stands in for the main one right now (between beginWorld and resolve). */
 	/** (1.2.7) The last resolve's camera stood still (no move, the same reprojection): ShadePost skips the motion blur, which then returns its input. */
 	public boolean still() {
-		return this.still;
+		return this.still[this.eye];
 	}
 
-	private boolean still;
-	/** The jitter cycle's length this frame, and the frames since the camera last moved (0 while it moves): TaaConfig.stillCycle. */
-	private int phases = 8, stillFrames;
+	private final boolean[] still = new boolean[2];
+	/** The jitter cycle's length this frame, and (per stereo eye) the frames since the camera last moved (0 while it moves): TaaConfig.stillCycle. */
+	private int phases = 8;
+	private final int[] stillFrames = new int[2];
 
 	/** True only while TAAU owns the current world target. Querying this must never initialize the renderer. */
 	public static boolean activeFrame() {
@@ -394,8 +429,8 @@ public final class ShadeTaa {
 		p.mul(viewRotation, this.viewProj);
 		this.position = position;
 		if (ShadeMotion.ON) { // M3: moving entities for the resolve's per-object reprojection
-			this.motion.update(position, this.viewProj);
-			this.motion.upload(this.taa);
+			if (this.eye == 0) this.motion.update(position, this.viewProj);
+			this.motion.upload(this.taa[this.eye]);
 		}
 	}
 
@@ -434,21 +469,22 @@ public final class ShadeTaa {
 	public void resolveTextures(long color, long depth, long reactive, long dst, float sharpen) {
 		this.swapped = false;
 		MetalBridge.setSubRect(this.encoder, null, null, 0, 0);
+		int e = this.eye;
 		long now = System.nanoTime();
 		Object level = Minecraft.getInstance().level;
-		boolean cut = this.reset || this.position == null || this.prevPosition == null || level != this.level || now - this.lastResolve > GAP_NANOS
-			|| this.position.distanceTo(this.prevPosition) > TELEPORT
+		boolean cut = this.reset[e] || this.position == null || this.prevPosition[e] == null || level != this.level || now - this.lastResolve[e] > GAP_NANOS
+			|| this.position.distanceTo(this.prevPosition[e]) > TELEPORT
 			|| Boolean.getBoolean("mcopt.shade.taa.cut"); // M3.3 dev (live): no history at all, for diagnosing feedback
 		boolean still = false;
 		if (cut) {
 			this.reprojection.set(this.viewProj);
 		} else {
-			Vec3 d = this.position.subtract(this.prevPosition);
-			this.prevViewProj.translate((float) d.x, (float) d.y, (float) d.z, this.reprojection); // last frame's clip from this frame's camera-relative world
+			Vec3 d = this.position.subtract(this.prevPosition[e]);
+			this.prevViewProj[e].translate((float) d.x, (float) d.y, (float) d.z, this.reprojection); // last frame's clip from this frame's camera-relative world
 			still = d.lengthSqr() < 1e-8 && this.reprojection.equals(this.viewProj, 1e-6f);
 		}
-		this.still = still;
-		this.stillFrames = still ? Math.min(this.stillFrames + 1, 1 << 20) : 0;
+		this.still[e] = still;
+		this.stillFrames[e] = still ? Math.min(this.stillFrames[e] + 1, 1 << 20) : 0;
 		this.viewProj.invert(this.invViewProj);
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			long p = stack.nmalloc(16, PARAMS);
@@ -476,14 +512,15 @@ public final class ShadeTaa {
 			put4(p + 320, lp[0], lp[1], lp[2], lp[3]);
 			put4(p + 336, leaf ? mod1024(this.position.x) : 0f, leaf ? mod1024(this.position.y) : 0f, leaf ? mod1024(this.position.z) : 0f, leaf ? 1f : 0f);
 			float lodStability = FIXED_FOR_DH ? mcopt.metal.shade.Live.f("mcopt.shade.dh.taaStability", 1f, 0f, 1f) : 0f;
-			put4(p + 352, TaaConfig.stillSoft(this.stillFrames, this.phases), TaaConfig.stillAge(), TaaConfig.alphaMin(this.stillFrames, this.phases), lodStability);
-			TaaNative.resolve(this.enc, this.taa, color, depth, reactive, dst, p, PARAMS);
+			put4(p + 352, TaaConfig.stillSoft(this.stillFrames[e], this.phases), TaaConfig.stillAge(),
+				TaaConfig.alphaMin(this.stillFrames[e], this.phases), lodStability);
+			TaaNative.resolve(this.enc, this.taa[e], color, depth, reactive, dst, p, PARAMS);
 		}
-		this.prevViewProj.set(this.viewProj);
-		this.prevPosition = this.position;
+		this.prevViewProj[e].set(this.viewProj);
+		this.prevPosition[e] = this.position;
 		this.level = level;
-		this.lastResolve = now;
-		this.reset = false;
+		this.lastResolve[e] = now;
+		this.reset[e] = false;
 	}
 
 	private static float mod1024(double v) {
@@ -495,29 +532,29 @@ public final class ShadeTaa {
 		if (!this.swapped) return;
 		this.swapped = false;
 		MetalBridge.setSubRect(this.encoder, null, null, 0, 0);
-		this.reset = true;
+		this.reset[this.eye] = true;
 	}
 
 	/** Cut before world draws can read the old colour or depth. The next resolve seeds both histories from this frame. */
 	public void invalidateHistory() {
-		this.reset = true;
-		this.still = false;
-		this.stillFrames = 0;
+		this.reset[0] = this.reset[1] = true;
+		this.still[0] = this.still[1] = false;
+		this.stillFrames[0] = this.stillFrames[1] = 0;
 	}
 
 	/** Whether the latest resolve is usable by the current world, before the next resolve checks for a camera cut. */
 	public boolean historyValid() {
-		return !this.reset && this.level == Minecraft.getInstance().level;
+		return !this.reset[this.eye] && this.level == Minecraft.getInstance().level;
 	}
 
 	/** The latest resolved history (MTLTexture: RGBA16Float, output size; rgb as the input encodes it, a = age in frames), for later passes. */
 	public long history() {
-		return TaaNative.history(this.taa);
+		return TaaNative.history(this.taa[this.eye]);
 	}
 
 	/** Its RGBA16Float depth history (view depth, near coverage, near view depth, far view depth). */
 	public long historyDepth() {
-		return TaaNative.historyDepth(this.taa);
+		return TaaNative.historyDepth(this.taa[this.eye]);
 	}
 
 	private static void put4(long at, float x, float y, float z, float w) {

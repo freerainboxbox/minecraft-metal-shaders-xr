@@ -726,4 +726,9 @@ public final class ShadeWater {
 		drift(p, waterTime); // (2026-12-10) a current's drift
 		WaterNative.params(state, MemoryUtil.memAddress(p));
 	}
+
+	/** Stereo eye 1: switches to eye 1's reflection history and forces a fresh scene/depth capture while keeping eye 0's baked waves. */
+	public static void resetCapture() {
+		if (state != 0) WaterNative.resetCapture(state);
+	}
 }

@@ -23,7 +23,10 @@
 		"ShadeRainSplashMixin",
 		"ShadeSelfLitMixin",
 		"ShadeGlowSquidMixin",
-		"ShadeGlowParticleMixin"
+		"ShadeGlowParticleMixin",
+		"ShadeStereoGameRendererMixin",
+		"ShadeStereoWindowMixin",
+		"ShadeStereoMouseMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
