@@ -20,6 +20,7 @@
 		"ShadePbrSpritesMixin",
 		"ShadeWeatherRendererMixin",
 		"ShadeStereoGameRendererMixin",
+		"ShadeStereoLevelRendererMixin",
 		"ShadeStereoWindowMixin",
 		"ShadeStereoMouseMixin"
 	],
