@@ -22,13 +22,47 @@ vertex SbsFsOut sbs_vs(uint vid [[vertex_id]]) {
 }
 
 constexpr sampler sbsLinearClamp(filter::linear, address::clamp_to_edge);
+constexpr sampler sbsNearestClamp(filter::nearest, address::clamp_to_edge);
 
-// Stitches the left-eye and right-eye RGBA8 world+hand renders into a side-by-side frame, preserving alpha for XDR.
-fragment float4 sbs_world_fs(SbsFsOut in [[stage_in]], texture2d<float> leftEye [[texture(0)]], texture2d<float> rightEye [[texture(1)]]) {
+struct SbsCrosshairSprite {
+	float4 rect; // x0, y0, x1, y1 in top-down normalized eye UV [0, 1]
+	float4 uv;   // atlas u0, v0, u1, v1
+};
+
+struct SbsWorldParams {
+	float4 p; // x = crosshairShiftU, y = swapSign (+1 normal, -1 swapped), z = spriteCount (0..3), w = 0
+	SbsCrosshairSprite sprites[3];
+};
+
+// Stitches the left-eye and right-eye RGBA8 world+hand renders into a side-by-side frame, preserving alpha for XDR,
+// and optionally composites the dynamically depth-matched crosshair + attack indicator with vanilla INVERT blending.
+fragment float4 sbs_world_fs(SbsFsOut in [[stage_in]], texture2d<float> leftEye [[texture(0)]],
+	texture2d<float> rightEye [[texture(1)]], texture2d<float> guiAtlas [[texture(2)]],
+	constant SbsWorldParams &uParams [[buffer(0)]]) {
 	bool right = in.uv.x >= 0.5;
 	float u = right ? (in.uv.x - 0.5) * 2.0 : in.uv.x * 2.0;
 	float2 uv = float2(u, in.uv.y);
-	return right ? rightEye.sample(sbsLinearClamp, uv) : leftEye.sample(sbsLinearClamp, uv);
+	float4 col = right ? rightEye.sample(sbsLinearClamp, uv) : leftEye.sample(sbsLinearClamp, uv);
+	int count = int(uParams.p.z + 0.5);
+	if (count > 0) {
+		float dir = (right ? -1.0 : 1.0) * uParams.p.y;
+		float2 guiUv = float2(u + uParams.p.x * dir, 1.0 - in.uv.y);
+		for (int i = 0; i < count; i++) {
+			float4 r = uParams.sprites[i].rect;
+			if (guiUv.x >= r.x && guiUv.x < r.z && guiUv.y >= r.y && guiUv.y < r.w) {
+				float2 t = (guiUv - r.xy) / (r.zw - r.xy);
+				float4 auv = uParams.sprites[i].uv;
+				float4 sp = guiAtlas.sample(sbsNearestClamp, mix(auv.xy, auv.zw, t));
+				if (sp.a > 0.001) {
+					// Vanilla BlendFunction.INVERT: src * (1 - dst) + dst * (1 - src)
+					float3 s = sp.rgb * sp.a;
+					col.rgb = s * (1.0 - col.rgb) + col.rgb * (1.0 - s);
+					col.a = max(col.a, sp.a);
+				}
+			}
+		}
+	}
+	return col;
 }
 
 // Stitches the left-eye and right-eye XDR highlight excess or full-scene HDR images side by side.
