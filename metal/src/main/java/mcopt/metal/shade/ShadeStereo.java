@@ -172,6 +172,11 @@ public final class ShadeStereo {
 		return currentEye == 1 ? 1 : 0;
 	}
 
+	/** True on eye 0 (the first eye of a stereo frame), when extracted render state must be preserved for eye 1. */
+	public static boolean isFirstEye() {
+		return currentEye == 0;
+	}
+
 	/** True on eye 1 (the second eye of a stereo frame), when view-independent passes are reused from eye 0. */
 	public static boolean isSecondEye() {
 		return currentEye == 1;

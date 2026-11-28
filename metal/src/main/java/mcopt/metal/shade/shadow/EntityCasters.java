@@ -65,7 +65,7 @@ public final class EntityCasters {
 	private static final MetalDrawTap.Listener TAP = (pipeline, vertexBuffer, firstVertex, quads, stride, uvOffset, texture) -> {
 		Float cutoff = CASTERS.get(pipeline);
 		long s = shadow;
-		if (!active || paused || cutoff == null || s == 0 || quads <= 0 || texture == 0) return;
+		if (!active || paused || cutoff == null || s == 0 || quads <= 0 || texture == 0 || mcopt.metal.shade.ShadeStereo.isSecondEye()) return;
 		if (ShadowNative.entityRecord(s, vertexBuffer, firstVertex, quads, stride, uvOffset, texture, cutoff) == 0) recorded++;
 		else dropped++;
 	};
