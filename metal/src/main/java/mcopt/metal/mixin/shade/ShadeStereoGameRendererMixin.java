@@ -20,6 +20,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import mcopt.metal.shade.ShadeHooks;
 import mcopt.metal.shade.ShadeStereo;
+import mcopt.metal.shade.ShadeStereoXaero;
 import mcopt.metal.shade.taa.ShadeTaa;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.TextureFilteringMethod;
@@ -118,7 +119,12 @@ abstract class ShadeStereoGameRendererMixin {
 					opts.menuBackgroundBlurriness, cam.pos, rgss);
 				cam.projectionMatrix.set(origProj);
 				ShadeStereo.applyWorldProjection(cam.projectionMatrix, eye);
-				if (taa != null && taa.swapped()) taa.jitter(cam.projectionMatrix);
+				float jx = 0f, jy = 0f;
+				if (taa != null && taa.swapped()) {
+					taa.jitter(cam.projectionMatrix);
+					jx = taa.jitterNdcX();
+					jy = taa.jitterNdcY();
+				}
 
 				instance.renderLevel();
 
@@ -129,6 +135,11 @@ abstract class ShadeStereoGameRendererMixin {
 
 				this.minecraft.levelRenderer.blitEntityOutline();
 				this.applyPostEffects();
+				if (effW != eyeTarget.width || effH != eyeTarget.height) {
+					this.globalSettingsUniform.update(eyeTarget.width, eyeTarget.height, opts.glintStrength, lvl.gameTime, lvl.worldPartialTicks,
+						opts.menuBackgroundBlurriness, cam.pos, rgss);
+				}
+				ShadeStereoXaero.renderEye(eye, jx, jy);
 				ShadeStereo.finishEye(eye, eyeTarget);
 			}
 		} finally {
@@ -162,6 +173,9 @@ abstract class ShadeStereoGameRendererMixin {
 	@Inject(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/render/GuiRenderer;render()V"))
 	private void mcopt$stereoBeforeGui(CallbackInfo ci) {
 		if (!ShadeStereo.frameActive()) return;
+		if (this.gameRenderState.shouldRenderLevel) {
+			ShadeStereoXaero.beginGuiSuppress();
+		}
 		if (!ShadeStereo.frameHudStereo()) {
 			ShadeStereo.composeWorld(this.mainRenderTarget);
 			return;
@@ -181,6 +195,7 @@ abstract class ShadeStereoGameRendererMixin {
 
 	@Inject(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/render/GuiRenderer;render()V", shift = At.Shift.AFTER))
 	private void mcopt$stereoAfterGui(CallbackInfo ci) {
+		ShadeStereoXaero.endGuiSuppress();
 		if (this.mcopt$guiSavedMain == null) return;
 		RenderTarget realMain = this.mcopt$guiSavedMain;
 		RenderTarget guiTarget = this.mcopt$activeGuiTarget;

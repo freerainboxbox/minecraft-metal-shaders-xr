@@ -94,6 +94,7 @@ public final class ShadeStereo {
 	private static boolean guiResizePending;
 	private static boolean osCursorHidden;
 	private static boolean frameShowCursor;
+	private static boolean overrideWindowWidth;
 	// ---- dynamic 3D crosshair state -------------------------------------------------------------------------------------
 	private static int crosshairCount;
 	private static @Nullable GpuTexture crosshairAtlas;
@@ -199,6 +200,15 @@ public final class ShadeStereo {
 		return frameHudStereo;
 	}
 
+	/** True only during per-eye Full-SBS mod overlays (e.g. Xaero waypoints) that read {@code Window.getWidth()}. */
+	public static boolean overrideWindowWidth() {
+		return overrideWindowWidth;
+	}
+
+	static void setOverrideWindowWidth(boolean override) {
+		overrideWindowWidth = override;
+	}
+
 	/** True while rendering one of the two stereo world eyes. */
 	public static boolean inEye() {
 		return currentEye >= 0;
@@ -282,6 +292,8 @@ public final class ShadeStereo {
 	/** Called at GameRenderer.render() HEAD. Latches this frame's stereo state and triggers GUI relayout on mode switch. */
 	public static void beginFrame(int winW, int winH) {
 		frameSeq++;
+		ShadeStereoXaero.endGuiSuppress();
+		overrideWindowWidth = false;
 		releaseRetired();
 		boolean wantHalfGui = guiHalfWidth();
 		if (wantHalfGui != lastGuiHalfWidth) {
