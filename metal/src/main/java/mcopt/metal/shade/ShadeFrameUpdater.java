@@ -47,9 +47,10 @@ public final class ShadeFrameUpdater {
 	/** The projection the world is drawn with this frame (view bobbing, hurt tilt, nausea), from ShadeGameRendererMixin. */
 	private static final Matrix4f PROJECTION = new Matrix4f();
 	private static boolean projectionSet;
-	private static final Matrix4f PREVIOUS_VIEW_PROJ = new Matrix4f();
-	private static double prevX, prevY, prevZ;
-	private static boolean hasPrevious;
+	private static final Matrix4f[] PREVIOUS_VIEW_PROJ = {new Matrix4f(), new Matrix4f()};
+	private static final double[] prevX = new double[2], prevY = new double[2], prevZ = new double[2];
+	private static final boolean[] hasPrevious = new boolean[2];
+	private static final float[] prevJitterX = new float[2], prevJitterY = new float[2];
 	private static long lastNanos;
 	private static int lastDimension = -1;
 	private static boolean warnedOit;
@@ -129,28 +130,29 @@ public final class ShadeFrameUpdater {
 		float partial = state.worldPartialTicks;
 
 		// camera
+		int eye = ShadeStereo.eyeIndex();
 		f.view.set(camera.viewRotationMatrix);
 		f.proj.set(projectionSet ? PROJECTION : camera.projectionMatrix);
 		projectionSet = false;
 		f.proj.mul(f.view, f.viewProj);
 		f.viewProj.invert(f.invViewProj);
 		double x = camera.pos.x, y = camera.pos.y, z = camera.pos.z;
-		if (hasPrevious && Math.abs(x - prevX) + Math.abs(y - prevY) + Math.abs(z - prevZ) < 64) {
+		if (hasPrevious[eye] && Math.abs(x - prevX[eye]) + Math.abs(y - prevY[eye]) + Math.abs(z - prevZ[eye]) < 64) {
 			// last frame's clip space from this frame's camera-relative positions: shift by the camera's motion first
-			PREVIOUS_VIEW_PROJ.translate((float) (x - prevX), (float) (y - prevY), (float) (z - prevZ), f.prevViewProj);
+			PREVIOUS_VIEW_PROJ[eye].translate((float) (x - prevX[eye]), (float) (y - prevY[eye]), (float) (z - prevZ[eye]), f.prevViewProj);
 		} else {
 			f.prevViewProj.set(f.viewProj);
 		}
-		PREVIOUS_VIEW_PROJ.set(f.viewProj);
-		prevX = x;
-		prevY = y;
-		prevZ = z;
-		hasPrevious = true;
+		PREVIOUS_VIEW_PROJ[eye].set(f.viewProj);
+		prevX[eye] = x;
+		prevY[eye] = y;
+		prevZ[eye] = z;
+		hasPrevious[eye] = true;
 		f.cameraX = x;
 		f.cameraY = y;
 		f.cameraZ = z;
-		f.prevJitterX = f.jitterX;
-		f.prevJitterY = f.jitterY;
+		f.prevJitterX = prevJitterX[eye];
+		f.prevJitterY = prevJitterY[eye];
 		var target = mc.gameRenderer.mainRenderTarget();
 		f.width = Math.max(1, target.width);
 		f.height = Math.max(1, target.height);
@@ -167,6 +169,24 @@ public final class ShadeFrameUpdater {
 				f.mipScale = taa.mipScale();
 				f.renderScale = taa.scale();
 			}
+		}
+		prevJitterX[eye] = f.jitterX;
+		prevJitterY[eye] = f.jitterY;
+		if (ShadeStereo.isSecondEye()) {
+			// Second stereo eye: reuse eye 0's clocks, atmosphere, shadows, sky LUT, dynamic lights, and water wave bakes.
+			f.pack(ShadeBindings.nextSlot());
+			if (mcopt.metal.shade.water.ShadeWater.ON) mcopt.metal.shade.water.ShadeWater.publishOpen();
+			LOOK.pack(ShadeBindings.currentLook(), f);
+			mcopt.metal.shade.dims.ShadeDims.pack(ShadeBindings.currentLook(), ShadeBindings.currentSlot(), f);
+			ShadeBindings.reapplyShadowTint();
+			ShadeBindings.publish();
+			mcopt.metal.shade.dims.ShadeAurora.render(enc);
+			if (mcopt.metal.shade.clouds.ShadeClouds.ON && ShadeConfig.HDR && !ShadeBindings.fallback()) {
+				mcopt.metal.shade.clouds.ShadeClouds.update(ShadeBindings.ctx(), enc, f, ShadeBindings.currentLook());
+			}
+			if (mcopt.metal.shade.water.ShadeWater.ON) mcopt.metal.shade.water.ShadeWater.resetCapture();
+			if (ShadeConfig.HDR && !ShadeBindings.fallback()) ShadePost.beginWorld(encoder, enc, mc.gameRenderer.mainRenderTarget());
+			return;
 		}
 
 		// sky, dimension

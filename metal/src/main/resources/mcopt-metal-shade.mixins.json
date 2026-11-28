@@ -18,7 +18,10 @@
 		"ShadeWindowMixin",
 		"ShadeWindowAccessor",
 		"ShadePbrSpritesMixin",
-		"ShadeWeatherRendererMixin"
+		"ShadeWeatherRendererMixin",
+		"ShadeStereoGameRendererMixin",
+		"ShadeStereoWindowMixin",
+		"ShadeStereoMouseMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

@@ -232,6 +232,7 @@ public final class ShadowPass {
 	 * infrastructure before it packs ShadeFrame (any order relative to the shadow pass's own HEAD hook).
 	 */
 	public static void beginFrame(CameraRenderState cam) {
+		if (mcopt.metal.shade.ShadeStereo.isSecondEye()) return;
 		if (!ShadowConfig.SHADOWS || failed || mcopt.metal.shade.ShadeBindings.fallback()) return;
 		ShadowPass p = instance;
 		if (p == null) p = instance = new ShadowPass();
@@ -246,6 +247,7 @@ public final class ShadowPass {
 
 	/** Encodes the depth passes; called right before the level's frame graph runs (no render pass open). */
 	public static void renderFrame() {
+		if (mcopt.metal.shade.ShadeStereo.isSecondEye()) return;
 		ShadowPass p = instance;
 		if (p != null && EntityCasters.ON) EntityCasters.beginFrame(p);
 		if (p == null || !p.prepared || failed) return;
@@ -258,6 +260,7 @@ public final class ShadowPass {
 
 	/** End of the level's frame: the debug view, then the next frame token. */
 	public static void endFrame() {
+		if (mcopt.metal.shade.ShadeStereo.isSecondEye()) return;
 		ShadowPass p = instance;
 		if (p == null) return;
 		try {

@@ -87,8 +87,8 @@ public final class OwnTerrain {
 	static final int VERTEX_BYTES = 28, QUAD_BYTES = 4 * VERTEX_BYTES, SECTION_BYTES = 32, REC_BYTES = 32,
 		// the CPU-written per-frame copies (section tables, masks, dirty lists) and deferred releases: one more than the frames in
 		// flight (-Dmcopt.metal.inFlight, default 2, so 3 as before), so the CPU never rewrites a copy a frame still on the GPU reads
-		// (mcopt-shade: one more, since the shadow pass reads the last frame's section table in the next frame: ShadeTerrain)
-		FRAMES = Math.max(3, Integer.getInteger("mcopt.metal.inFlight", 2) + 1) + (mcopt.metal.shade.terrain.ShadeTerrain.ON ? 1 : 0);
+		// (mcopt-shade: doubled for 3D stereo 2-eye rendering plus one more for shadow pass reading last frame's section table)
+		FRAMES = Math.max(7, (Integer.getInteger("mcopt.metal.inFlight", 2) + 1) * 2 + (mcopt.metal.shade.terrain.ShadeTerrain.ON ? 1 : 0));
 	/** -Dmcopt.own.run=N: quads per draw unit (instance), 1-64. */
 	static final int RUN = Math.max(1, Math.min(64, Integer.getInteger("mcopt.own.run", 64)));
 	/** -Dmcopt.own.compact=true: 16-byte vertices in the arena (see terrain.metal CVtx) instead of vanilla's 28. */

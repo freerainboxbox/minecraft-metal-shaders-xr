@@ -666,4 +666,9 @@ public final class ShadeWater {
 			.putFloat(152, Integer.getInteger("mcopt.shade.water.devSsr", 0)).putFloat(156, 0f); // (z: 1.2.9 pricing, water.metal shadeSsrT dev)
 		WaterNative.params(state, MemoryUtil.memAddress(p));
 	}
+
+	/** Stereo eye 1: switches to eye 1's reflection history and forces a fresh scene/depth capture while keeping eye 0's baked waves. */
+	public static void resetCapture() {
+		if (state != 0) WaterNative.resetCapture(state);
+	}
 }

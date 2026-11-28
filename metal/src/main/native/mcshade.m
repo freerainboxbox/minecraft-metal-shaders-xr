@@ -57,7 +57,7 @@ id<MTLBuffer> mc_shade_gpu_buffer(void) { return gpuBuffer; }
 // ShadeBindings.nextSlot): a frame still in flight keeps reading the IDs it was encoded with, and the slot keeps its
 // textures retained (and so alive and resident on that frame's encoders) until the ring comes back to it, by which time
 // the backend has retired that frame (MetalEncoder keeps at most mcopt.metal.inFlight frames in flight, ring > that).
-#define SHADE_RES_RING_MAX 8
+#define SHADE_RES_RING_MAX 16
 static id<MTLBuffer> resourceBuffers[SHADE_RES_RING_MAX];
 static id<MTLTexture> resourceSlots[SHADE_RES_RING_MAX][SHADE_RESOURCES];  // retained
 static int resourceSlot;
