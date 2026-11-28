@@ -1,3 +1,11 @@
+# XR Mod
+
+This mod provides support for 3D Side-By-Side (SBS) rendering expected by VR/AR/XR devices on top of the base shader mod. This can be found in the same shaders settings menu as the base mod when loaded into a world.
+
+### Disclaimer
+
+I, @freerainboxbox, am not maintaining this code as a service to the public, rather, I will upload to this repository at my pleasure. Almost all code contributed to this repository is created by AI and no quality guarantees are provided.
+
 # Metal Shaders
 
 **Native Metal shaders for Minecraft: Java Edition on Apple Silicon Macs.** Real-time shadows, volumetric clouds, god rays,
