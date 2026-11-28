@@ -98,7 +98,8 @@ fragment float4 sbs_hud_fs(SbsFsOut in [[stage_in]], texture2d<float> gui [[text
 		if (p.z > 0.5) g = float4(g.rgb, 1.0);
 	}
 	if (p.w > 0.0) {
-		float2 q = (float2(us, in.uv.y) - uParams.c.xy) * uParams.c.zw / p.w;
+		// mainRenderTarget/guiTarget use GL bottom-up row order (uv.y = 1 at screen top; mc_present flips to top-down).
+		float2 q = (float2(us, 1.0 - in.uv.y) - uParams.c.xy) * uParams.c.zw / p.w;
 		float4 cur = sbsCursor(q, p.w);
 		if (cur.a > 0.0) {
 			g = cur + g * (1.0 - cur.a);
