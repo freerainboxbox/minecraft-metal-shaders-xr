@@ -96,6 +96,7 @@ abstract class ShadeStereoGameRendererMixin {
 		OptionsRenderState opts = this.gameRenderState.optionsRenderState;
 		boolean rgss = opts.textureFiltering == TextureFilteringMethod.RGSS;
 		Matrix4f origProj = new Matrix4f(cam.projectionMatrix);
+		ShadeStereo.updateCrosshairDepth(cam, origProj, lvl.worldPartialTicks);
 		ShadeTaa taa = ShadeTaa.ON ? ShadeTaa.get() : null;
 		Vector4f clearColor = this.gameRenderState.guiRenderState.clearColorOverride;
 		if (clearColor == null) clearColor = MCOPT$BLACK;

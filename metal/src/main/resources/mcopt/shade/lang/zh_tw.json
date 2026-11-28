@@ -479,5 +479,7 @@
   "Stereo HUD and menus": "立體 HUD 與選單",
   "Duplicates the HUD, crosshair and menus into both eyes. Off renders the HUD once across the whole window.": "在雙眼中分別顯示 HUD、準星和選單。關閉時在整個視窗上僅繪製一次 HUD。",
   "HUD depth": "HUD 深度",
-  "Shifts the HUD into (+) or out of (-) the screen plane. 0% = on the screen plane.": "將 HUD 移入螢幕內（+）或移出螢幕外（-）。0% 位於螢幕平面。"
+  "Shifts the HUD into (+) or out of (-) the screen plane. 0% = on the screen plane.": "將 HUD 移入螢幕內（+）或移出螢幕外（-）。0% 位於螢幕平面。",
+  "3D crosshair": "3D 準星",
+  "Matches crosshair stereo depth to whatever block or mob you look at, saturating at the convergence distance.": "讓準星的立體深度跟隨所瞄準的方塊或生物，超出匯聚距離後保持在匯聚平面。"
 }

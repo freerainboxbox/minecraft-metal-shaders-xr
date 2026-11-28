@@ -27,6 +27,20 @@ import java.util.ArrayList;
 import java.util.List;
 import mcopt.metal.MetalBridge;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.data.AtlasIds;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.sdl.SDLMouse;
@@ -60,9 +74,13 @@ public final class ShadeStereo {
 	public static final String KEY_HAND = "mcopt.shade.stereo.handStereo";
 	public static final String KEY_HUD = "mcopt.shade.stereo.hud";
 	public static final String KEY_HUD_DEPTH = "mcopt.shade.stereo.hudDepth";
+	public static final String KEY_CROSSHAIR_DEPTH = "mcopt.shade.stereo.crosshairDepth";
 
 	/** Maximum per-eye horizontal UV shift for HUD depth (2.5% of eye width per eye = 5% total disparity). */
 	private static final float MAX_HUD_SHIFT = 0.025f;
+	/** Closest crosshair stereo convergence distance in blocks (prevents extreme eye strain nose-against-wall). */
+	private static final float MIN_CROSSHAIR_DIST = 0.4f;
+	private static final int MAX_CROSSHAIR_SPRITES = 3;
 
 	// ---- per-frame latched state (render thread) ------------------------------------------------------------------------
 	private static int frameMode = OFF;
@@ -76,6 +94,15 @@ public final class ShadeStereo {
 	private static boolean guiResizePending;
 	private static boolean osCursorHidden;
 	private static boolean frameShowCursor;
+	// ---- dynamic 3D crosshair state -------------------------------------------------------------------------------------
+	private static int crosshairCount;
+	private static @Nullable GpuTexture crosshairAtlas;
+	private static final int[] crosshairRect = new int[MAX_CROSSHAIR_SPRITES * 4];
+	private static final float[] crosshairUv = new float[MAX_CROSSHAIR_SPRITES * 4];
+	private static float frameCrosshairShiftU;
+	private static float smoothCrosshairInvZ;
+	private static boolean hasSmoothCrosshair;
+	private static long lastCrosshairNanos;
 
 	// ---- GPU targets & pipelines (lazily allocated) ---------------------------------------------------------------------
 	private static @Nullable RenderTarget eyeTarget, guiTarget;
@@ -91,7 +118,8 @@ public final class ShadeStereo {
 	private static boolean composeFailed;
 	private static int frameSeq;
 	private static final List<long[]> retired = new ArrayList<>();
-	private static final long[] TMP1 = new long[1], TMP2 = new long[2];
+	private static final long[] TMP1 = new long[1], TMP2 = new long[2], TMP3 = new long[3];
+	private static final ByteBuffer WORLD_PARAMS = ByteBuffer.allocateDirect(16 + MAX_CROSSHAIR_SPRITES * 32).order(ByteOrder.LITTLE_ENDIAN);
 	private static final ByteBuffer HUD_PARAMS = ByteBuffer.allocateDirect(32).order(ByteOrder.LITTLE_ENDIAN);
 
 	private ShadeStereo() {
@@ -143,6 +171,11 @@ public final class ShadeStereo {
 	/** HUD depth in [-1, 1] (0 = screen plane, + = deeper into screen, - = closer). */
 	public static float hudDepth() {
 		return Live.f(KEY_HUD_DEPTH, 0f, -1f, 1f);
+	}
+
+	/** Whether the crosshair's stereo depth dynamically tracks the surface directly in front, saturating at convergence. */
+	public static boolean dynamicCrosshair() {
+		return Live.b(KEY_CROSSHAIR_DEPTH, true);
 	}
 
 	/**
@@ -393,6 +426,112 @@ public final class ShadeStereo {
 		activeEyeTarget = null;
 	}
 
+	// ---- dynamic 3D crosshair capture & raycast -------------------------------------------------------------------------
+	/** Called at Hud.extractRenderState HEAD to clear any previous frame's crosshair sprites. */
+	public static void beginCrosshairCapture() {
+		crosshairCount = 0;
+		crosshairAtlas = null;
+	}
+
+	/** True when Hud.extractCrosshair should divert sprites into our depth-matched stereo crosshair pass. */
+	public static boolean captureCrosshair() {
+		return active() && hudStereo() && dynamicCrosshair();
+	}
+
+	/** Captures one sprite (crosshair or attack indicator) from the GUI atlas for stereo depth composition. */
+	public static void recordCrosshairSprite(Identifier spriteId, int texW, int texH, int uPos, int vPos, int x, int y, int width, int height) {
+		if (crosshairCount >= MAX_CROSSHAIR_SPRITES || width <= 0 || height <= 0 || texW <= 0 || texH <= 0) return;
+		Minecraft mc = Minecraft.getInstance();
+		if (mc == null) return;
+		TextureAtlas atlas = mc.getAtlasManager().getAtlasOrThrow(AtlasIds.GUI);
+		TextureAtlasSprite sp = atlas.getSprite(spriteId);
+		GpuTexture tex = atlas.getTexture();
+		if (sp == null || tex == null) return;
+		int idx = crosshairCount * 4;
+		crosshairRect[idx] = x;
+		crosshairRect[idx + 1] = y;
+		crosshairRect[idx + 2] = x + width;
+		crosshairRect[idx + 3] = y + height;
+		crosshairUv[idx] = Mth.lerp((float) uPos / (float) texW, sp.getU0(), sp.getU1());
+		crosshairUv[idx + 1] = Mth.lerp((float) vPos / (float) texH, sp.getV0(), sp.getV1());
+		crosshairUv[idx + 2] = Mth.lerp((float) (uPos + width) / (float) texW, sp.getU0(), sp.getU1());
+		crosshairUv[idx + 3] = Mth.lerp((float) (vPos + height) / (float) texH, sp.getV0(), sp.getV1());
+		crosshairAtlas = tex;
+		crosshairCount++;
+	}
+
+	/**
+	 * Raycasts from the cyclopean camera forward up to {@link #convergence()} against blocks and pickable entities, then
+	 * converts the smoothed distance into the exact eye-UV horizontal parallax shift for the crosshair.
+	 */
+	public static void updateCrosshairDepth(CameraRenderState cam, Matrix4f origProj, float partialTick) {
+		float zc = convergence();
+		float sep = ipdMeters() * depthScale();
+		if (!frameHudStereo || !dynamicCrosshair() || sep <= 0f || zc <= 0.01f) {
+			frameCrosshairShiftU = 0f;
+			hasSmoothCrosshair = false;
+			return;
+		}
+		float hitDist = zc;
+		Minecraft mc = Minecraft.getInstance();
+		ClientLevel level = mc != null ? mc.level : null;
+		if (level != null && cam != null && cam.pos != null) {
+			Vec3 start = cam.pos;
+			// Camera viewRotationMatrix row 2 maps world dir -> z_view, so forward (-Z_view) is (-m02, -m12, -m22).
+			Matrix4f v = cam.viewRotationMatrix;
+			double fx = -v.m02(), fy = -v.m12(), fz = -v.m22();
+			double flen = Math.sqrt(fx * fx + fy * fy + fz * fz);
+			if (flen > 1e-6) {
+				fx /= flen;
+				fy /= flen;
+				fz /= flen;
+				Vec3 end = start.add(fx * zc, fy * zc, fz * zc);
+				Entity camEntity = mc.getCameraEntity();
+				CollisionContext ctx = camEntity != null ? CollisionContext.of(camEntity) : CollisionContext.empty();
+				BlockHitResult blockHit = level.clip(new ClipContext(start, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, ctx));
+				if (blockHit.getType() != HitResult.Type.MISS) {
+					double d = start.distanceTo(blockHit.getLocation());
+					if (d < hitDist) hitDist = (float) d;
+				}
+				Vec3 entityEnd = start.add(fx * hitDist, fy * hitDist, fz * hitDist);
+				AABB searchBox = new AABB(start, entityEnd).inflate(0.5);
+				for (Entity e : level.getEntities(camEntity, searchBox, ent -> !ent.isSpectator() && ent.isPickable())) {
+					double ox = Mth.lerp(partialTick, e.xOld, e.getX()) - e.getX();
+					double oy = Mth.lerp(partialTick, e.yOld, e.getY()) - e.getY();
+					double oz = Mth.lerp(partialTick, e.zOld, e.getZ()) - e.getZ();
+					AABB bb = e.getBoundingBox().move(ox, oy, oz).inflate(e.getPickRadius());
+					if (bb.contains(start)) {
+						hitDist = MIN_CROSSHAIR_DIST;
+						break;
+					}
+					var hit = bb.clip(start, entityEnd);
+					if (hit.isPresent()) {
+						double d = start.distanceTo(hit.get());
+						if (d < hitDist) {
+							hitDist = (float) d;
+							entityEnd = start.add(fx * hitDist, fy * hitDist, fz * hitDist);
+						}
+					}
+				}
+			}
+		}
+		float targetDist = Math.clamp(hitDist, Math.min(MIN_CROSSHAIR_DIST, zc), zc);
+		float targetInvZ = 1f / targetDist;
+		long now = System.nanoTime();
+		float dt = lastCrosshairNanos == 0L ? 0f : (now - lastCrosshairNanos) * 1e-9f;
+		lastCrosshairNanos = now;
+		if (!hasSmoothCrosshair || dt <= 0f || dt > 0.25f) {
+			smoothCrosshairInvZ = targetInvZ;
+			hasSmoothCrosshair = true;
+		} else {
+			float alpha = 1f - (float) Math.exp(-dt * 28.0);
+			smoothCrosshairInvZ += (targetInvZ - smoothCrosshairInvZ) * alpha;
+		}
+		float p00 = origProj.m00() * (frameMode == FULL_SBS ? 2f : 1f);
+		// Exact eye-UV horizontal disparity of (0, 0, -Z) under applyOffAxisStereo: 0.25 * p00 * sep * (1/Zc - 1/Z).
+		frameCrosshairShiftU = 0.25f * p00 * sep * ((1f / zc) - smoothCrosshairInvZ);
+	}
+
 	/**
 	 * Composes Left + Right world eyes (and XDR if active) into mainTarget. Called before GUI when Stereo HUD is off, or as
 	 * the first step of {@link #composeFinal} when Stereo HUD is on.
@@ -406,9 +545,7 @@ public final class ShadeStereo {
 		long enc = MetalBridge.enc(encoder);
 		long mainHandle = MetalBridge.textureHandle(mainColor);
 		MetalBridge.dropPendingClear(encoder, mainColor);
-		TMP2[0] = eyeColor[0];
-		TMP2[1] = eyeColor[1];
-		ShadeRender.passPlain(enc, psoWorld, mainHandle, ShadeRender.DONT_CARE, TMP2, null, false, "mcopt shade: SBS world");
+		drawSbsWorld(enc, mainHandle, 0, 0);
 		composeXdr(enc, mainColor.getWidth(0), mainColor.getHeight(0), mainHandle);
 	}
 
@@ -426,17 +563,15 @@ public final class ShadeStereo {
 		MetalBridge.flushClear(encoder, guiColor);
 		MetalBridge.dropPendingClear(encoder, mainColor);
 
+		int guiW = guiTarget.width, guiH = guiTarget.height;
 		boolean worldValid = hasWorld && frameWorldRendered && eyeColor[0] != 0 && eyeColor[1] != 0;
 		if (worldValid) {
-			TMP2[0] = eyeColor[0];
-			TMP2[1] = eyeColor[1];
-			ShadeRender.passPlain(enc, psoWorld, mainHandle, ShadeRender.DONT_CARE, TMP2, null, false, "mcopt shade: SBS world");
+			drawSbsWorld(enc, mainHandle, guiW, guiH);
 			composeXdr(enc, mainColor.getWidth(0), mainColor.getHeight(0), mainHandle);
 		}
 		float shift = hudDepth() * MAX_HUD_SHIFT;
 		float swapSign = swapEyes() ? -1f : 1f;
 		float cursorScale = 0f, cursorU = -1f, cursorV = -1f;
-		int guiW = guiTarget.width, guiH = guiTarget.height;
 		if (frameShowCursor) {
 			Minecraft mc = Minecraft.getInstance();
 			Window win = mc != null ? mc.getWindow() : null;
@@ -453,6 +588,40 @@ public final class ShadeStereo {
 		TMP1[0] = MetalBridge.textureHandle(guiColor);
 		ShadeRender.passPlain(enc, worldValid ? psoHudBlend : psoHudOpaque, mainHandle,
 			worldValid ? ShadeRender.LOAD : ShadeRender.DONT_CARE, TMP1, HUD_PARAMS, false, "mcopt shade: SBS HUD");
+	}
+
+	private static void drawSbsWorld(long enc, long mainHandle, int guiW, int guiH) {
+		float swapSign = swapEyes() ? -1f : 1f;
+		long atlasHandle = 0;
+		int count = 0;
+		if (crosshairCount > 0 && crosshairAtlas != null && guiW > 0 && guiH > 0) {
+			atlasHandle = MetalBridge.textureHandle(crosshairAtlas);
+			if (atlasHandle != 0) count = Math.min(crosshairCount, MAX_CROSSHAIR_SPRITES);
+		}
+		Minecraft mc = count > 0 ? Minecraft.getInstance() : null;
+		Window win = mc != null ? mc.getWindow() : null;
+		int guiScale = win != null ? Math.max(1, win.getGuiScale()) : 1;
+		float invW = count > 0 ? (float) guiScale / (float) guiW : 0f;
+		float invH = count > 0 ? (float) guiScale / (float) guiH : 0f;
+		WORLD_PARAMS.clear();
+		WORLD_PARAMS.putFloat(frameCrosshairShiftU).putFloat(swapSign).putFloat(count).putFloat(0f);
+		for (int i = 0; i < MAX_CROSSHAIR_SPRITES; i++) {
+			if (i < count) {
+				int idx = i * 4;
+				WORLD_PARAMS.putFloat(crosshairRect[idx] * invW).putFloat(crosshairRect[idx + 1] * invH)
+					.putFloat(crosshairRect[idx + 2] * invW).putFloat(crosshairRect[idx + 3] * invH);
+				WORLD_PARAMS.putFloat(crosshairUv[idx]).putFloat(crosshairUv[idx + 1])
+					.putFloat(crosshairUv[idx + 2]).putFloat(crosshairUv[idx + 3]);
+			} else {
+				WORLD_PARAMS.putFloat(0f).putFloat(0f).putFloat(0f).putFloat(0f);
+				WORLD_PARAMS.putFloat(0f).putFloat(0f).putFloat(0f).putFloat(0f);
+			}
+		}
+		WORLD_PARAMS.flip();
+		TMP3[0] = eyeColor[0];
+		TMP3[1] = eyeColor[1];
+		TMP3[2] = atlasHandle != 0 ? atlasHandle : eyeColor[0];
+		ShadeRender.passPlain(enc, psoWorld, mainHandle, ShadeRender.DONT_CARE, TMP3, WORLD_PARAMS, false, "mcopt shade: SBS world");
 	}
 
 	private static void composeXdr(long enc, int winW, int winH, long mainHandle) {

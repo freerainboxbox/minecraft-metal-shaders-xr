@@ -488,7 +488,10 @@ public final class ShadeOptions {
 				"Duplicates the HUD, crosshair and menus into both eyes. Off renders the HUD once across the whole window.", true),
 			pct(ShadeStereo.KEY_HUD_DEPTH, "Profundidad del HUD", "HUD depth",
 				"Desplaza el HUD hacia el fondo (+) o hacia fuera (-) del plano de la pantalla. 0% = en la pantalla.",
-				"Shifts the HUD into (+) or out of (-) the screen plane. 0% = on the screen plane.", -100, 100, 0));
+				"Shifts the HUD into (+) or out of (-) the screen plane. 0% = on the screen plane.", -100, 100, 0),
+			toggle(ShadeStereo.KEY_CROSSHAIR_DEPTH, "Mira 3D", "3D crosshair",
+				"Ajusta la profundidad estéreo de la mira al bloque o mob que miras, saturando en la distancia de convergencia.",
+				"Matches crosshair stereo depth to whatever block or mob you look at, saturating at the convergence distance.", true));
 
 		page("Rendimiento", "Performance", "Resolución dinámica, FPS objetivo, calidad de reflejos y compatibilidad.",
 			"Dynamic resolution, target FPS, reflection quality and compatibility.",
