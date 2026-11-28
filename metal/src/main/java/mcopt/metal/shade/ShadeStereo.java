@@ -17,6 +17,7 @@ package mcopt.metal.shade;
 
 import com.mojang.blaze3d.pipeline.MainTarget;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.platform.Window;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.frontend.FrontendCommandEncoder;
@@ -28,6 +29,7 @@ import mcopt.metal.MetalBridge;
 import net.minecraft.client.Minecraft;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
+import org.lwjgl.sdl.SDLMouse;
 
 /**
  * Side-by-side (SBS) stereoscopic 3D rendering for native shading (XR glasses, 3D displays, VR virtual screens, and
@@ -72,6 +74,8 @@ public final class ShadeStereo {
 	private static @Nullable RenderTarget activeEyeTarget;
 	private static boolean lastGuiHalfWidth;
 	private static boolean guiResizePending;
+	private static boolean osCursorHidden;
+	private static boolean frameShowCursor;
 
 	// ---- GPU targets & pipelines (lazily allocated) ---------------------------------------------------------------------
 	private static @Nullable RenderTarget eyeTarget, guiTarget;
@@ -88,7 +92,7 @@ public final class ShadeStereo {
 	private static int frameSeq;
 	private static final List<long[]> retired = new ArrayList<>();
 	private static final long[] TMP1 = new long[1], TMP2 = new long[2];
-	private static final ByteBuffer HUD_PARAMS = ByteBuffer.allocateDirect(16).order(ByteOrder.LITTLE_ENDIAN);
+	private static final ByteBuffer HUD_PARAMS = ByteBuffer.allocateDirect(32).order(ByteOrder.LITTLE_ENDIAN);
 
 	private ShadeStereo() {
 	}
@@ -275,6 +279,40 @@ public final class ShadeStereo {
 		eyeXdrValid[0] = false;
 		eyeXdrValid[1] = false;
 		eyeXdrFull = false;
+		updateCursorState();
+	}
+
+	private static void updateCursorState() {
+		Minecraft mc = Minecraft.getInstance();
+		Window win = mc != null ? mc.getWindow() : null;
+		boolean stereoGui = frameMode != OFF && frameHudStereo;
+		boolean wantStereoCursor = stereoGui && win != null && mc.mouseHandler != null
+			&& !mc.mouseHandler.isMouseGrabbed() && mc.isWindowActive()
+			&& SDLMouse.SDL_GetMouseFocus() == win.handle();
+		frameShowCursor = wantStereoCursor;
+		if (wantStereoCursor) {
+			if (SDLMouse.SDL_CursorVisible()) SDLMouse.SDL_HideCursor();
+			osCursorHidden = true;
+		} else if (osCursorHidden) {
+			if (!SDLMouse.SDL_CursorVisible()) SDLMouse.SDL_ShowCursor();
+			osCursorHidden = false;
+		}
+	}
+
+	/** Hides the OS cursor right before SDL leaves relative mouse mode so a single-eye OS cursor never flashes on ESC. */
+	public static void syncCursorBeforeRelease() {
+		if (!active() || !hudStereo()) return;
+		if (SDLMouse.SDL_CursorVisible()) SDLMouse.SDL_HideCursor();
+		osCursorHidden = true;
+	}
+
+	/** Restores the OS cursor on window close if stereo mode hid it. */
+	public static void restoreOsCursor() {
+		if (osCursorHidden) {
+			if (!SDLMouse.SDL_CursorVisible()) SDLMouse.SDL_ShowCursor();
+			osCursorHidden = false;
+		}
+		frameShowCursor = false;
 	}
 
 	private static boolean isMetalBackend() {
@@ -397,8 +435,21 @@ public final class ShadeStereo {
 		}
 		float shift = hudDepth() * MAX_HUD_SHIFT;
 		float swapSign = swapEyes() ? -1f : 1f;
+		float cursorScale = 0f, cursorU = -1f, cursorV = -1f;
+		int guiW = guiTarget.width, guiH = guiTarget.height;
+		if (frameShowCursor) {
+			Minecraft mc = Minecraft.getInstance();
+			Window win = mc != null ? mc.getWindow() : null;
+			if (win != null && mc.mouseHandler != null && !mc.mouseHandler.isMouseGrabbed()) {
+				int guiScale = Math.max(1, win.getGuiScale());
+				cursorU = (float) (mc.mouseHandler.getScaledXPos(win) * guiScale / (double) Math.max(1, guiW));
+				cursorV = (float) (mc.mouseHandler.getScaledYPos(win) * guiScale / (double) Math.max(1, guiH));
+				cursorScale = Math.clamp((float) guiH / (float) Math.max(1, win.getScreenHeight()), 1f, 4f);
+			}
+		}
 		HUD_PARAMS.clear();
-		HUD_PARAMS.putFloat(shift).putFloat(swapSign).putFloat(worldValid ? 0f : 1f).putFloat(0f).flip();
+		HUD_PARAMS.putFloat(shift).putFloat(swapSign).putFloat(worldValid ? 0f : 1f).putFloat(cursorScale);
+		HUD_PARAMS.putFloat(cursorU).putFloat(cursorV).putFloat(guiW).putFloat(guiH).flip();
 		TMP1[0] = MetalBridge.textureHandle(guiColor);
 		ShadeRender.passPlain(enc, worldValid ? psoHudBlend : psoHudOpaque, mainHandle,
 			worldValid ? ShadeRender.LOAD : ShadeRender.DONT_CARE, TMP1, HUD_PARAMS, false, "mcopt shade: SBS HUD");

@@ -53,4 +53,9 @@ abstract class ShadeStereoWindowMixin {
 		int effW = Math.max(1, this.framebufferWidth / 2);
 		this.guiScaledWidth = (int) Math.ceil((double) effW / (double) guiScale);
 	}
+
+	@Inject(method = "close", at = @At("HEAD"))
+	private void mcopt$stereoRestoreOsCursor(CallbackInfo ci) {
+		ShadeStereo.restoreOsCursor();
+	}
 }
