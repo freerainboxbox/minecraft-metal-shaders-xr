@@ -21,6 +21,7 @@
 		"ShadeWeatherRendererMixin",
 		"ShadeStereoGameRendererMixin",
 		"ShadeStereoLevelRendererMixin",
+		"ShadeStereoHudMixin",
 		"ShadeStereoWindowMixin",
 		"ShadeStereoMouseMixin"
 	],
