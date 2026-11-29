@@ -28,7 +28,10 @@
 		"ShadeStereoLevelRendererMixin",
 		"ShadeStereoHudMixin",
 		"ShadeStereoWindowMixin",
-		"ShadeStereoMouseMixin"
+		"ShadeStereoMouseMixin",
+		"ShadeStereoKeyboardMixin",
+		"ShadeStereoOptionsMixin",
+		"ShadeStereoMinecraftMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
