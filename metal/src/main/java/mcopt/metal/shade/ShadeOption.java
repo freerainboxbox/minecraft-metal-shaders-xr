@@ -16,9 +16,11 @@
 package mcopt.metal.shade;
 
 import java.util.Locale;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntFunction;
 import java.util.function.IntSupplier;
 import java.util.function.ToIntFunction;
+import org.jspecify.annotations.Nullable;
 
 /**
  * (1.1) One setting of the shader settings screen: a system property (the module reads it live through Live, or at the next
@@ -45,6 +47,8 @@ public final class ShadeOption {
 	/** CHOICE: the names shown, by position. */
 	final String[] namesEs, namesEn;
 	boolean restart;
+	private @Nullable BooleanSupplier enabledWhen;
+	private boolean offWhenDisabled;
 
 	private ShadeOption(String key, Kind kind, String es, String en, String tipEs, String tipEn, int min, int max, IntSupplier def,
 		IntFunction<String> toProp, ToIntFunction<String> fromProp, IntFunction<String> display, String[] namesEs, String[] namesEn) {
@@ -123,6 +127,30 @@ public final class ShadeOption {
 	ShadeOption restart() {
 		this.restart = true;
 		return this;
+	}
+
+	/** Makes this option interactive only while {@code predicate} holds; otherwise disabled (greyed out) in the UI. */
+	ShadeOption enabledWhen(BooleanSupplier predicate) {
+		this.enabledWhen = predicate;
+		return this;
+	}
+
+	/** Forces a toggle option back to Off (position 0) whenever {@link #isEnabled()} becomes false. */
+	ShadeOption offWhenDisabled() {
+		this.offWhenDisabled = true;
+		return this;
+	}
+
+	public boolean isEnabled() {
+		return this.enabledWhen == null || this.enabledWhen.getAsBoolean();
+	}
+
+	public boolean isOffWhenDisabled() {
+		return this.offWhenDisabled;
+	}
+
+	public int displayPos() {
+		return !isEnabled() && this.offWhenDisabled ? 0 : pos();
 	}
 
 	/** A preset-dependent default: values by tier (performance, balanced, quality, ultra). */

@@ -481,5 +481,15 @@
   "HUD depth": "HUD 深度",
   "Shifts the HUD into (+) or out of (-) the screen plane. 0% = on the screen plane.": "将 HUD 移入屏幕内（+）或移出屏幕外（-）。0% 位于屏幕平面。",
   "3D crosshair": "3D 准星",
-  "Matches crosshair stereo depth to whatever block or mob you look at, saturating at the convergence distance.": "让准星的立体深度跟随所瞄准的方块或生物，超出汇聚距离后保持在汇聚平面。"
+  "Matches crosshair stereo depth to whatever block or mob you look at, saturating at the convergence distance.": "让准星的立体深度跟随所瞄准的方块或生物，超出汇聚距离后保持在汇聚平面。",
+  "3DoF virtual screen": "3DoF 虚拟屏幕",
+  "Anchored 3DoF screen": "锚定 3DoF 屏幕",
+  "Shows Minecraft as an anchored flat virtual display in black empty space with 3DoF head tracking (VITURE Pro 2 XR). Full-SBS only. Recenter: R (in Controls -> Key Binds).": "在黑色虚空中以 3DoF 头部追踪显示固定位置的平面虚拟屏幕（VITURE Pro 2 XR）。仅在 Full-SBS 下可用。重置视角：R（在控制 -> 按键绑定中可修改）。",
+  "Screen distance": "屏幕距离",
+  "Virtual screen distance in metres (default: 3.0 m).": "虚拟屏幕的距离，单位为米（默认：3.0 米）。",
+  "Screen size": "屏幕尺寸",
+  "Virtual screen diagonal size in inches, keeping fixed aspect ratio (default: 95\").": "虚拟屏幕的对角线尺寸（英寸），保持固定宽高比（默认：95\"）。",
+  "Glasses FOV": "眼镜视场角",
+  "Optical diagonal field of view of the glasses for 1:1 head tracking (VITURE Pro 2 XR: 50°).": "眼镜的光学对角线视场角，用于 1:1 头部追踪（VITURE Pro 2 XR：50°）。",
+  "3DoF view recentered": "3DoF 视角已重置"
 }

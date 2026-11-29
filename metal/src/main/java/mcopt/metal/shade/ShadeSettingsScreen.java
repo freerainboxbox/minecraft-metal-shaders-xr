@@ -40,8 +40,13 @@ import net.minecraft.network.chat.Component;
  * the next start. Leaving a page writes the changed settings to config/mcopt.properties (ShadeSettings.save).
  */
 public final class ShadeSettingsScreen extends OptionsSubScreen {
+	private record OptionBinding(ShadeOption option, OptionInstance<Integer> instance) {
+	}
+
 	/** null: the main page. */
 	private final ShadeOptions.Page page;
+	private final List<OptionBinding> bindings = new ArrayList<>();
+	private boolean refreshing;
 
 	public ShadeSettingsScreen(Screen lastScreen) {
 		this(lastScreen, null);
@@ -63,26 +68,59 @@ public final class ShadeSettingsScreen extends OptionsSubScreen {
 
 	/** The option's widget: a slider (applied while dragging) or a cycling button. Captions are translation keys: no '%' in them. */
 	static OptionInstance<Integer> instance(ShadeOption o) {
+		return instance(o, o::set);
+	}
+
+	private static OptionInstance<Integer> instance(ShadeOption o, OptionInstance.ValueUpdateListener<Integer> onChange) {
 		String cap = o.caption().replace("%", "");
 		String tip = o.tooltip();
 		OptionInstance.TooltipSupplier<Integer> tooltip = tip == null ? OptionInstance.noTooltip() : OptionInstance.cachedConstantTooltip(Component.literal(tip));
 		if (o.kind == ShadeOption.Kind.SLIDER) {
 			return new OptionInstance<>(cap, tooltip, (c, v) -> Options.genericValueLabel(c, Component.literal(o.valueText(v))),
-				new OptionInstance.IntRange(o.min, o.max), o.pos(), o::set);
+				new OptionInstance.IntRange(o.min, o.max), o.displayPos(), onChange);
 		}
 		List<Integer> values = new ArrayList<>();
 		for (int i = o.min; i <= o.max; i++) values.add(i);
 		// (the cycling button puts "caption: " in front of this)
-		return new OptionInstance<>(cap, tooltip, (c, v) -> Component.literal(o.valueText(v)), new OptionInstance.Enum<>(values, Codec.INT), o.pos(), o::set);
+		return new OptionInstance<>(cap, tooltip, (c, v) -> Component.literal(o.valueText(v)), new OptionInstance.Enum<>(values, Codec.INT), o.displayPos(), onChange);
+	}
+
+	private OptionInstance<Integer> bind(ShadeOption o) {
+		OptionInstance<Integer> inst = instance(o, v -> {
+			if (this.refreshing) return;
+			o.set(v);
+			refreshOptionStates();
+		});
+		this.bindings.add(new OptionBinding(o, inst));
+		return inst;
+	}
+
+	private void refreshOptionStates() {
+		if (this.list == null || this.bindings.isEmpty()) return;
+		this.refreshing = true;
+		try {
+			for (OptionBinding b : this.bindings) {
+				boolean enabled = b.option.isEnabled();
+				if (!enabled && b.option.isOffWhenDisabled()) {
+					if (b.option.pos() != 0) b.option.set(0);
+					if (b.instance.get() != 0) b.instance.set(0);
+				}
+				AbstractWidget w = this.list.findOption(b.instance);
+				if (w != null) w.active = enabled;
+			}
+		} finally {
+			this.refreshing = false;
+		}
 	}
 
 	@Override
 	protected void addOptions() {
 		if (this.list == null) return;
+		this.bindings.clear();
 		if (this.page == null) {
 			this.list.addHeader(header("Calidad", "Quality"));
-			this.list.addSmall(instance(ShadeOptions.PRESET), instance(ShadeOptions.STYLE));
-			this.list.addSmall(instance(ShadeOptions.ATMOSPHERE)); // (1.2.9 look pass)
+			this.list.addSmall(bind(ShadeOptions.PRESET), bind(ShadeOptions.STYLE));
+			this.list.addSmall(bind(ShadeOptions.ATMOSPHERE)); // (1.2.9 look pass)
 			this.list.addHeader(header("Ajustes", "Settings"));
 			List<AbstractWidget> buttons = new ArrayList<>();
 			for (ShadeOptions.Page p : ShadeOptions.PAGES) {
@@ -110,7 +148,7 @@ public final class ShadeSettingsScreen extends OptionsSubScreen {
 				row.clear();
 				this.list.addHeader(header(h[0], h[1]));
 			} else if (item instanceof ShadeOption o) {
-				row.add(instance(o));
+				row.add(bind(o));
 			}
 		}
 		if (!row.isEmpty()) this.list.addSmall(row.toArray(OptionInstance[]::new));
@@ -121,6 +159,7 @@ public final class ShadeSettingsScreen extends OptionsSubScreen {
 	protected void init() {
 		super.init();
 		if (this.page == null) this.addRenderableWidget(ShadeToggle.supportButton(this));
+		refreshOptionStates();
 	}
 
 	@Override

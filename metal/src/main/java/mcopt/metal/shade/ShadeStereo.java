@@ -41,6 +41,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.sdl.SDLMouse;
@@ -75,16 +76,22 @@ public final class ShadeStereo {
 	public static final String KEY_HUD = "mcopt.shade.stereo.hud";
 	public static final String KEY_HUD_DEPTH = "mcopt.shade.stereo.hudDepth";
 	public static final String KEY_CROSSHAIR_DEPTH = "mcopt.shade.stereo.crosshairDepth";
+	public static final String KEY_ANCHORED = "mcopt.shade.stereo.anchored";
+	public static final String KEY_SCREEN_DIST = "mcopt.shade.stereo.screenDist";
+	public static final String KEY_SCREEN_SIZE = "mcopt.shade.stereo.screenSize";
+	public static final String KEY_GLASSES_FOV = "mcopt.shade.stereo.glassesFov";
 
 	/** Maximum per-eye horizontal UV shift for HUD depth (2.5% of eye width per eye = 5% total disparity). */
 	private static final float MAX_HUD_SHIFT = 0.025f;
 	/** Closest crosshair stereo convergence distance in blocks (prevents extreme eye strain nose-against-wall). */
 	private static final float MIN_CROSSHAIR_DIST = 0.4f;
 	private static final int MAX_CROSSHAIR_SPRITES = 3;
+	private static final int VIEWPORT_PARAMS_BYTES = 64;
 
 	// ---- per-frame latched state (render thread) ------------------------------------------------------------------------
 	private static int frameMode = OFF;
 	private static boolean frameHudStereo = true;
+	private static boolean frameAnchored;
 	private static boolean frameWorldRendered;
 	private static int frameWinW, frameWinH;
 	/** Current world eye: -1 outside eye loop, 0 = left half, 1 = right half. */
@@ -120,8 +127,9 @@ public final class ShadeStereo {
 	private static int frameSeq;
 	private static final List<long[]> retired = new ArrayList<>();
 	private static final long[] TMP1 = new long[1], TMP2 = new long[2], TMP3 = new long[3];
-	private static final ByteBuffer WORLD_PARAMS = ByteBuffer.allocateDirect(16 + MAX_CROSSHAIR_SPRITES * 32).order(ByteOrder.LITTLE_ENDIAN);
-	private static final ByteBuffer HUD_PARAMS = ByteBuffer.allocateDirect(32).order(ByteOrder.LITTLE_ENDIAN);
+	private static final ByteBuffer WORLD_PARAMS = ByteBuffer.allocateDirect(16 + MAX_CROSSHAIR_SPRITES * 32 + VIEWPORT_PARAMS_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+	private static final ByteBuffer HUD_PARAMS = ByteBuffer.allocateDirect(32 + VIEWPORT_PARAMS_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+	private static final ByteBuffer XDR_PARAMS = ByteBuffer.allocateDirect(16 + VIEWPORT_PARAMS_BYTES).order(ByteOrder.LITTLE_ENDIAN);
 
 	private ShadeStereo() {
 	}
@@ -179,12 +187,32 @@ public final class ShadeStereo {
 		return Live.b(KEY_CROSSHAIR_DEPTH, true);
 	}
 
+	/** Whether the anchored 3DoF flat virtual viewport is enabled (strictly off unless Full-SBS is active). */
+	public static boolean anchoredViewport() {
+		return mode() == FULL_SBS && Live.b(KEY_ANCHORED, false);
+	}
+
+	/** Virtual screen distance in meters (1.0..6.0 m, default 3.0 m). */
+	public static float screenDistance() {
+		return Live.f(KEY_SCREEN_DIST, 3.0f, 1.0f, 6.0f);
+	}
+
+	/** Virtual screen diagonal size in inches (40..200", default 95"). */
+	public static float screenSizeInches() {
+		return Live.f(KEY_SCREEN_SIZE, 95f, 40f, 200f);
+	}
+
+	/** Glasses optical diagonal FOV in degrees (40..60 deg, default 50 deg for VITURE Pro 2 XR). */
+	public static float glassesFovDiag() {
+		return Live.f(KEY_GLASSES_FOV, 50f, 40f, 60f);
+	}
+
 	/**
-	 * True when the GUI layout should use half the framebuffer width (Full-SBS with Stereo HUD enabled), so text and menus
-	 * render at crisp 1:1 per-eye proportions on wide side-by-side displays (e.g. 3840x1080 XR glasses).
+	 * True when the GUI layout should use half the framebuffer width (Full-SBS with Stereo HUD or Anchored 3DoF enabled),
+	 * so text and menus render at crisp 1:1 per-eye proportions on wide side-by-side displays (e.g. 3840x1080 XR glasses).
 	 */
 	public static boolean guiHalfWidth() {
-		return mode() == FULL_SBS && hudStereo();
+		return mode() == FULL_SBS && (hudStereo() || anchoredViewport());
 	}
 
 	// ---- per-frame state queries ----------------------------------------------------------------------------------------
@@ -198,6 +226,16 @@ public final class ShadeStereo {
 
 	public static boolean frameHudStereo() {
 		return frameHudStereo;
+	}
+
+	/** True when the anchored 3DoF flat virtual viewport is active for this frame (Full-SBS only). */
+	public static boolean frameAnchored() {
+		return frameAnchored;
+	}
+
+	/** Recenters the anchored 3DoF virtual screen to the current head gaze (Ctrl+Option+Command+R). */
+	public static void recenter3Dof() {
+		ShadeStereoXr.recenter();
 	}
 
 	/** True only during per-eye Full-SBS mod overlays (e.g. Xaero waypoints) that read {@code Window.getWidth()}. */
@@ -244,7 +282,7 @@ public final class ShadeStereo {
 	public static String debugPart() {
 		int m = mode();
 		if (m == HALF_SBS) return " · 3D Half-SBS";
-		if (m == FULL_SBS) return " · 3D Full-SBS";
+		if (m == FULL_SBS) return anchoredViewport() ? " · 3D Full-SBS · 3DoF" : " · 3D Full-SBS";
 		return "";
 	}
 
@@ -315,7 +353,8 @@ public final class ShadeStereo {
 			if (taa != null) taa.setEye(0);
 		}
 		frameMode = onMetal ? m : OFF;
-		frameHudStereo = hudStereo();
+		frameAnchored = frameMode == FULL_SBS && anchoredViewport();
+		frameHudStereo = frameAnchored || hudStereo();
 		frameWorldRendered = false;
 		frameWinW = Math.max(1, winW);
 		frameWinH = Math.max(1, winH);
@@ -324,6 +363,8 @@ public final class ShadeStereo {
 		eyeXdrValid[0] = false;
 		eyeXdrValid[1] = false;
 		eyeXdrFull = false;
+		ShadeStereoXr.setEnabled(frameAnchored);
+		if (frameAnchored) ShadeStereoXr.updateFrame();
 		updateCursorState();
 	}
 
@@ -346,13 +387,14 @@ public final class ShadeStereo {
 
 	/** Hides the OS cursor right before SDL leaves relative mouse mode so a single-eye OS cursor never flashes on ESC. */
 	public static void syncCursorBeforeRelease() {
-		if (!active() || !hudStereo()) return;
+		if (!active() || (!hudStereo() && !anchoredViewport())) return;
 		if (SDLMouse.SDL_CursorVisible()) SDLMouse.SDL_HideCursor();
 		osCursorHidden = true;
 	}
 
-	/** Restores the OS cursor on window close if stereo mode hid it. */
+	/** Restores the OS cursor and stops 3DoF HID tracking on window close. */
 	public static void restoreOsCursor() {
+		ShadeStereoXr.stop();
 		if (osCursorHidden) {
 			if (!SDLMouse.SDL_CursorVisible()) SDLMouse.SDL_ShowCursor();
 			osCursorHidden = false;
@@ -447,7 +489,7 @@ public final class ShadeStereo {
 
 	/** True when Hud.extractCrosshair should divert sprites into our depth-matched stereo crosshair pass. */
 	public static boolean captureCrosshair() {
-		return active() && hudStereo() && dynamicCrosshair();
+		return active() && (hudStereo() || anchoredViewport()) && dynamicCrosshair();
 	}
 
 	/** Captures one sprite (crosshair or attack indicator) from the GUI atlas for stereo depth composition. */
@@ -554,6 +596,7 @@ public final class ShadeStereo {
 		if (encoder == null || !ensurePipelines()) return;
 		GpuTexture mainColor = mainTarget.getColorTexture();
 		if (mainColor == null) return;
+		if (frameAnchored) ShadeStereoXr.updateFrame();
 		long enc = MetalBridge.enc(encoder);
 		long mainHandle = MetalBridge.textureHandle(mainColor);
 		MetalBridge.dropPendingClear(encoder, mainColor);
@@ -570,6 +613,8 @@ public final class ShadeStereo {
 		GpuTexture mainColor = mainTarget.getColorTexture();
 		GpuTexture guiColor = guiTarget.getColorTexture();
 		if (mainColor == null || guiColor == null) return;
+		// Late-latch the 200 Hz 3DoF IMU sample right before virtual screen composition for minimal motion-to-photon latency.
+		if (frameAnchored) ShadeStereoXr.updateFrame();
 		long enc = MetalBridge.enc(encoder);
 		long mainHandle = MetalBridge.textureHandle(mainColor);
 		MetalBridge.flushClear(encoder, guiColor);
@@ -596,7 +641,9 @@ public final class ShadeStereo {
 		}
 		HUD_PARAMS.clear();
 		HUD_PARAMS.putFloat(shift).putFloat(swapSign).putFloat(worldValid ? 0f : 1f).putFloat(cursorScale);
-		HUD_PARAMS.putFloat(cursorU).putFloat(cursorV).putFloat(guiW).putFloat(guiH).flip();
+		HUD_PARAMS.putFloat(cursorU).putFloat(cursorV).putFloat(guiW).putFloat(guiH);
+		putViewportParams(HUD_PARAMS);
+		HUD_PARAMS.flip();
 		TMP1[0] = MetalBridge.textureHandle(guiColor);
 		ShadeRender.passPlain(enc, worldValid ? psoHudBlend : psoHudOpaque, mainHandle,
 			worldValid ? ShadeRender.LOAD : ShadeRender.DONT_CARE, TMP1, HUD_PARAMS, false, "mcopt shade: SBS HUD");
@@ -629,6 +676,7 @@ public final class ShadeStereo {
 				WORLD_PARAMS.putFloat(0f).putFloat(0f).putFloat(0f).putFloat(0f);
 			}
 		}
+		putViewportParams(WORLD_PARAMS);
 		WORLD_PARAMS.flip();
 		TMP3[0] = eyeColor[0];
 		TMP3[1] = eyeColor[1];
@@ -654,14 +702,43 @@ public final class ShadeStereo {
 			sbsXdrH = xh;
 			sbsXdrFormat = eyeXdrFormat;
 		}
+		float swapSign = swapEyes() ? -1f : 1f;
+		XDR_PARAMS.clear();
+		XDR_PARAMS.putFloat(swapSign).putFloat(0f).putFloat(0f).putFloat(0f);
+		putViewportParams(XDR_PARAMS);
+		XDR_PARAMS.flip();
 		TMP2[0] = eyeXdr[0];
 		TMP2[1] = eyeXdr[1];
-		ShadeRender.passPlain(enc, pso, sbsXdr, ShadeRender.DONT_CARE, TMP2, null, false, "mcopt shade: SBS XDR");
+		ShadeRender.passPlain(enc, pso, sbsXdr, ShadeRender.DONT_CARE, TMP2, XDR_PARAMS, false, "mcopt shade: SBS XDR");
 		if (eyeXdrFull) {
 			mcopt.metal.shade.dims.ShadeXdr.fullFrame(enc, sbsXdr, mainHandle);
 		} else {
 			mcopt.metal.shade.dims.ShadeXdr.setFrame(enc, sbsXdr);
 		}
+	}
+
+	/** Appends the 64-byte {@code SbsViewportParams} block matching {@code sbs.metal}. */
+	private static void putViewportParams(ByteBuffer buf) {
+		if (!frameAnchored) {
+			for (int i = 0; i < 16; i++) buf.putFloat(0f);
+			return;
+		}
+		float aspect = (float) eyeWidth(frameWinW) / (float) Math.max(1, eyeHeight(frameWinH));
+		float diag = (float) Math.hypot(aspect, 1.0);
+		float tanHalfDiag = (float) Math.tan(Math.toRadians(glassesFovDiag() * 0.5));
+		float tanHalfFovY = tanHalfDiag / diag;
+		float tanHalfFovX = tanHalfFovY * aspect;
+		float sizeMeters = screenSizeInches() * 0.0254f;
+		float screenH = sizeMeters / diag;
+		float screenW = screenH * aspect;
+		float screenDist = screenDistance();
+		float halfEyeSep = ipdMeters() * 0.5f;
+		Matrix3f r = ShadeStereoXr.headRotation();
+		// Columns of head-to-anchor rotation matrix + packed scalars
+		buf.putFloat(r.m00).putFloat(r.m01).putFloat(r.m02).putFloat(1f);
+		buf.putFloat(r.m10).putFloat(r.m11).putFloat(r.m12).putFloat(screenDist);
+		buf.putFloat(r.m20).putFloat(r.m21).putFloat(r.m22).putFloat(halfEyeSep);
+		buf.putFloat(tanHalfFovX).putFloat(tanHalfFovY).putFloat(screenW).putFloat(screenH);
 	}
 
 	private static boolean ensurePipelines() {
