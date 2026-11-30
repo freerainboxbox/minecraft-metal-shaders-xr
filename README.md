@@ -2,9 +2,38 @@
 
 This mod provides support for 3D Side-By-Side (SBS) rendering expected by VR/AR/XR devices on top of the base shader mod. This can be found in the same shaders settings menu as the base mod when loaded into a world.
 
+## Driver
+
+This mod specifically targets the VITURE Pro 2 XR glasses and implements a custom listen-only HID driver (no separate installation required), and does not interfere with the operation of SpaceWalker Desktop. It enables reading of 3DoF head tracking data to optionally simulate a floating, flat 2D viewport that is anchored in 3D space (to reduce motion sickness). When this option is enabled, press "R" (default keybind) to recenter the viewport.
+
+## 3D considerations
+
+For most people, the interpupillary distance (IPD) of 64 mm will be adequate. If the display looks awkward, find your IPD using an online tool and use that setting.
+
+- https://pdmeasure.com/
+- https://thefacereport.com/tools/pupillary-distance
+
+This mod makes the crosshair's apparent depth roughly follow the contour/distance of the block in front of you, up to the set convergence distance. You can also adjust the virtual screen size, distance, convergence distance, HUD depth, and overall 3D strength.
+
+## Additional Mod Support
+
+Xaero's Minimap 26.6.2 and Xaero's World Map 1.47.2 are suppported. This mod maps 3D depth information for waypoints visible in the world if they are installed, along with some visual fixes.
+
+## How To Set Up
+
+It is suggested that, with XR glasses on macOS, that you perform steps in the following order:
+
+1. Turn 3D mode on first
+2. Select the display for "Extended Display"
+3. Start Minecraft
+4. Load into a world and enable 3D Stereo Full SBS (only need to do this for the first time)
+5. Open Mission Control and drag Minecraft to the new display. Alternatively, exit full screen, move the Minecraft window to the 3D display, and re-enter fullscreen. It may help to close one eye and open the other to view only the half of the 3D display that you are trying to observe.
+
 ### Disclaimer
 
-I, @freerainboxbox, am not maintaining this code as a service to the public, rather, I will upload to this repository at my pleasure. Almost all code contributed to this repository is created by AI and no quality guarantees are provided.
+I, @freerainboxbox, am not maintaining this code primarily as a service to the public, rather, I will upload to this repository at my pleasure, with the hope that it may be useful to some people. Almost all code contributed to this repository is created by AI and no quality guarantees are provided.
+
+PRs will be accepted at my discretion, especially those adding read-only drivers for other XR devices. All PR documents and changes to README.md or other documentation must be human-written, but AI code contributions and inline comments are entirely welcome.
 
 # Metal Shaders
 
