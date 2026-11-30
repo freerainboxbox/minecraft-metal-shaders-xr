@@ -1,6 +1,6 @@
 # XR Mod
 
-This mod provides support for 3D Side-By-Side (SBS) rendering expected by VR/AR/XR devices on top of the base shader mod. This can be found in the same shaders settings menu as the base mod when loaded into a world.
+This fork of [GaelQuinta/minecraft-metal-shaders](https://github.com/GaelQuinta/minecraft-metal-shaders) provides support for 3D Side-By-Side (SBS) rendering expected by VR/AR/XR devices on top of the base shader mod. This can be found in the same shaders settings menu as the base mod when loaded into a world.
 
 ## Driver
 
