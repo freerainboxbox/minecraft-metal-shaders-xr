@@ -499,7 +499,8 @@ public final class ShadeStereo {
 		if (mc == null) return;
 		TextureAtlas atlas = mc.getAtlasManager().getAtlasOrThrow(AtlasIds.GUI);
 		TextureAtlasSprite sp = atlas.getSprite(spriteId);
-		GpuTexture tex = atlas.getTexture();
+		var tr = atlas.getTexture();
+		GpuTexture tex = tr != null ? tr.texture() : null;
 		if (sp == null || tex == null) return;
 		int idx = crosshairCount * 4;
 		crosshairRect[idx] = x;

@@ -15,10 +15,9 @@
  */
 package mcopt.metal.mixin.shade;
 
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import mcopt.metal.shade.ShadeStereo;
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.Hud;
 import net.minecraft.resources.Identifier;
 import org.spongepowered.asm.mixin.Mixin;
@@ -35,13 +34,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(Hud.class)
 abstract class ShadeStereoHudMixin {
 	@Inject(method = "extractRenderState", at = @At("HEAD"))
-	private void mcopt$stereoResetCrosshairCapture(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker, CallbackInfo ci) {
+	private void mcopt$stereoResetCrosshairCapture(GuiGraphicsExtractor graphics, CallbackInfo ci) {
 		ShadeStereo.beginCrosshairCapture();
 	}
 
 	@Redirect(method = "extractCrosshair", at = @At(value = "INVOKE",
-		target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;blitSprite(Lcom/mojang/renderpearl/api/pipeline/RenderPipeline;Lnet/minecraft/resources/Identifier;IIII)V"))
-	private void mcopt$stereoCaptureCrosshairFull(GuiGraphicsExtractor graphics, RenderPipeline pipeline, Identifier sprite,
+		target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;blitSprite(Lnet/minecraft/client/gui/GuiPipeline;Lnet/minecraft/resources/Identifier;IIII)V"))
+	private void mcopt$stereoCaptureCrosshairFull(GuiGraphicsExtractor graphics, GuiPipeline pipeline, Identifier sprite,
 		int x, int y, int width, int height) {
 		if (ShadeStereo.captureCrosshair()) {
 			ShadeStereo.recordCrosshairSprite(sprite, width, height, 0, 0, x, y, width, height);
@@ -51,8 +50,8 @@ abstract class ShadeStereoHudMixin {
 	}
 
 	@Redirect(method = "extractCrosshair", at = @At(value = "INVOKE",
-		target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;blitSprite(Lcom/mojang/renderpearl/api/pipeline/RenderPipeline;Lnet/minecraft/resources/Identifier;IIIIIIII)V"))
-	private void mcopt$stereoCaptureCrosshairPartial(GuiGraphicsExtractor graphics, RenderPipeline pipeline, Identifier sprite,
+		target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;blitSprite(Lnet/minecraft/client/gui/GuiPipeline;Lnet/minecraft/resources/Identifier;IIIIIIII)V"))
+	private void mcopt$stereoCaptureCrosshairPartial(GuiGraphicsExtractor graphics, GuiPipeline pipeline, Identifier sprite,
 		int texW, int texH, int uPos, int vPos, int x, int y, int width, int height) {
 		if (ShadeStereo.captureCrosshair()) {
 			ShadeStereo.recordCrosshairSprite(sprite, texW, texH, uPos, vPos, x, y, width, height);
