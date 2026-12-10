@@ -108,6 +108,7 @@ public final class ShadeTaa {
 	private final @Nullable Vec3[] prevPosition = new Vec3[2];
 	private @Nullable Object level;
 	private final long[] lastResolve = new long[2];
+	private boolean lastGap;
 	private float lastLogged;
 	/** History rescale this frame: exposure now / exposure when the history was made (M2's eye adaptation), 1 without. */
 	private float historyRescale = 1f;
@@ -126,7 +127,8 @@ public final class ShadeTaa {
 			ByteBuffer source = MemoryUtil.memUTF8(TaaConfig.source());
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				long err = stack.nmalloc(1, 4096);
-				long t1 = TaaNative.create(this.ctx, MemoryUtil.memAddress(source), (hdrInput ? 1 : 0) | (TaaConfig.LOSSY ? 2 : 0) | (TaaConfig.DEBUG != 0 ? 4 : 0), err, 4096);
+				long t1 = TaaNative.create(this.ctx, MemoryUtil.memAddress(source), (hdrInput ? 1 : 0) | (TaaConfig.LOSSY ? 2 : 0) | (TaaConfig.DEBUG != 0 ? 4 : 0)
+					| (mcopt.metal.shade.ShadeExperimental.PTGI ? 8 : 0), err, 4096);
 				if (t1 == 0) throw new IllegalStateException(MemoryUtil.memUTF8(err));
 				this.taa[1] = t1;
 				if (this.outWidth > 0 && this.outHeight > 0) TaaNative.resize(t1, this.ctx, this.outWidth, this.outHeight);
@@ -267,6 +269,7 @@ public final class ShadeTaa {
 			}
 		} else this.scale = FIXED_FOR_DH ? Math.min(TaaConfig.SCALE, this.allocScale) : TaaConfig.SCALE;
 		this.updateSize();
+		if (this.swapped) this.applySubRect();
 		int phases = Math.clamp(Math.round(8 / (this.scale * this.scale)), 8, 32); // ~8 samples per output pixel (MetalFX/FSR guidance)
 		this.phases = phases;
 		this.frame = this.frame % phases + 1;
@@ -309,11 +312,15 @@ public final class ShadeTaa {
 			this.resize(o[0], o[1]);
 		}
 		if (!this.jittered) this.updateSize();
-		MetalBridge.setSubRect(this.encoder, this.world.getColorTexture(), this.world.getDepthTexture(),
-			this.width < this.allocWidth || this.height < this.allocHeight ? this.width : 0, this.height);
+		this.applySubRect();
 		this.swapped = true;
 		this.output = mainTarget;
 		return this.world;
+	}
+
+	private void applySubRect() {
+		MetalBridge.setSubRect(this.encoder, this.world.getColorTexture(), this.world.getDepthTexture(),
+			this.width < this.allocWidth || this.height < this.allocHeight ? this.width : 0, this.height);
 	}
 
 	private void resize(int outWidth, int outHeight) {
@@ -467,7 +474,8 @@ public final class ShadeTaa {
 		int e = this.eye;
 		long now = System.nanoTime();
 		Object level = Minecraft.getInstance().level;
-		boolean cut = this.reset[e] || this.position == null || this.prevPosition[e] == null || level != this.level || now - this.lastResolve[e] > GAP_NANOS
+		boolean gap = e == 0 ? (this.lastGap = now - this.lastResolve[0] > GAP_NANOS) : this.lastGap;
+		boolean cut = this.reset[e] || this.position == null || this.prevPosition[e] == null || level != this.level || gap
 			|| this.position.distanceTo(this.prevPosition[e]) > TELEPORT
 			|| Boolean.getBoolean("mcopt.shade.taa.cut"); // M3.3 dev (live): no history at all, for diagnosing feedback
 		boolean still = false;

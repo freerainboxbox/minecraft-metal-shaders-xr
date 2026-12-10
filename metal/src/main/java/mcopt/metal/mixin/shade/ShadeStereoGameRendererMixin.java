@@ -113,10 +113,6 @@ abstract class ShadeStereoGameRendererMixin {
 				this.mainRenderTarget = worldTarget;
 				RenderSystem.getDevice().createCommandEncoder().clearColorAndDepthTextures(
 					worldTarget.getColorTexture(), clearColor, worldTarget.getDepthTexture(), 0.0);
-				int effW = taa != null && taa.swapped() ? taa.width(eyeTarget.width) : eyeTarget.width;
-				int effH = taa != null && taa.swapped() ? taa.height(eyeTarget.height) : eyeTarget.height;
-				this.globalSettingsUniform.update(effW, effH, opts.glintStrength, lvl.gameTime, lvl.worldPartialTicks,
-					opts.menuBackgroundBlurriness, cam.pos, rgss);
 				cam.projectionMatrix.set(origProj);
 				ShadeStereo.applyWorldProjection(cam.projectionMatrix, eye);
 				float jx = 0f, jy = 0f;
@@ -125,6 +121,10 @@ abstract class ShadeStereoGameRendererMixin {
 					jx = taa.jitterNdcX();
 					jy = taa.jitterNdcY();
 				}
+				int effW = taa != null && taa.swapped() ? taa.width(eyeTarget.width) : eyeTarget.width;
+				int effH = taa != null && taa.swapped() ? taa.height(eyeTarget.height) : eyeTarget.height;
+				this.globalSettingsUniform.update(effW, effH, opts.glintStrength, lvl.gameTime, lvl.worldPartialTicks,
+					opts.menuBackgroundBlurriness, cam.pos, rgss);
 
 				instance.renderLevel();
 

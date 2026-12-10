@@ -578,7 +578,6 @@ public final class ShadePost {
 		// loaded: the game's 'Main' pass right after it then continues the same encoder instead of storing the HDR target and
 		// loading it again (and the dummy depth's load + store). mcopt.shade.dh.mergeMain=false: on its own depth, as FT2.7
 		if (dhComposite && worldDepth != null && DH_MERGE_MAIN)
-		if (dhComposite && worldDepth != null && DH_MERGE_MAIN)
 			return new MetalHooks.Redirect(targets, clears, width, height, MetalBridge.textureHandle(worldDepth),
 				MetalHooks.Redirect.NO_CLEAR, null, formats);
 		return MetalHooks.Redirect.formats(targets, clears, width, height, formats);

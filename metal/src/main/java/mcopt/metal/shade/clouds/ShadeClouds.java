@@ -440,7 +440,7 @@ public final class ShadeClouds {
 				if ((dev & CloudConfig.DEV_NO_MAPS) != 0) flags &= ~(1 | 4 | 128); // pricing: no shadow map / dome pass
 			}
 			lastSnap = p.reset;
-			lastScreenFlags = flags & (2 | 16 | 32 | 64);
+			lastScreenFlags = flags & (2 | 16 | 32 | 64 | (3 << 8));
 			CloudNative.setEye(state, ctx, 0);
 			CloudNative.render(enc, state, MemoryUtil.memAddress(PACKED), CloudParams.SIZE, flags);
 			if ((flags & 4) != 0) {
