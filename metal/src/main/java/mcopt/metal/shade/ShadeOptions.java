@@ -684,15 +684,15 @@ public final class ShadeOptions {
 			num(ShadeStereo.KEY_SCREEN_DIST, "Distancia de pantalla", "Screen distance",
 				"Distancia de la pantalla virtual en metros (por defecto: 3.0 m).",
 				"Virtual screen distance in metres (default: 3.0 m).",
-				10, 60, () -> 30, 10, " m").enabledWhen(ShadeStereo::anchoredViewport),
+				10, 60, () -> 30, 10, " m").enabledWhen(() -> ShadeStereo.anchoredViewport()),
 			num(ShadeStereo.KEY_SCREEN_SIZE, "Tamaño de pantalla", "Screen size",
 				"Tamaño diagonal de la pantalla virtual en pulgadas, manteniendo la relación de aspecto (por defecto: 95\").",
 				"Virtual screen diagonal size in inches, keeping fixed aspect ratio (default: 95\").",
-				40, 200, () -> 95, 1, "\"").enabledWhen(ShadeStereo::anchoredViewport),
+				40, 200, () -> 95, 1, "\"").enabledWhen(() -> ShadeStereo.anchoredViewport()),
 			num(ShadeStereo.KEY_GLASSES_FOV, "FOV de las gafas", "Glasses FOV",
 				"Campo de visión diagonal óptico de las gafas para seguimiento 1:1 (VITURE Pro 2 XR: 50°).",
 				"Optical diagonal field of view of the glasses for 1:1 head tracking (VITURE Pro 2 XR: 50°).",
-				40, 60, () -> 50, 1, "°").enabledWhen(ShadeStereo::anchoredViewport));
+				40, 60, () -> 50, 1, "°").enabledWhen(() -> ShadeStereo.anchoredViewport()));
 
 		page("Rendimiento", "Performance", "Resolución dinámica, FPS objetivo, calidad de reflejos y compatibilidad.",
 			"Dynamic resolution, target FPS, reflection quality and compatibility.",
