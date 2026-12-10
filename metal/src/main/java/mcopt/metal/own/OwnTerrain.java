@@ -357,6 +357,12 @@ public final class OwnTerrain {
 	private int quadOwnerCap, qWords, qcap;
 	private int listCap;
 	private long frame;
+	/** Stereo eye 1 reuses eye 0's fade-in timestamp so chunk fade-in matches between eyes. */
+	private int stereoNowMs;
+
+	private static boolean isSecondStereoEye() {
+		return mcopt.metal.shade.terrain.ShadeTerrain.ON && mcopt.metal.shade.ShadeStereo.isSecondEye();
+	}
 	private final long baseMs = Util.getMillis();
 	/** Releases waiting for the GPU: frame stamp and action. */
 	private final ArrayDeque<Object[]> deferred = new ArrayDeque<>();
@@ -1283,8 +1289,10 @@ public final class OwnTerrain {
 		while (!this.deferred.isEmpty() && (long) this.deferred.peekFirst()[0] <= this.frame - FRAMES) ((Runnable) this.deferred.pollFirst()[1]).run();
 		int k = (int) (this.frame % FRAMES);
 		this.dirtyCount[k] = 0;
-		this.processEvents();
-		this.sweepOrphans();
+		if (!isSecondStereoEye()) {
+			this.processEvents();
+			this.sweepOrphans();
+		}
 		if (OwnPosTable.ON) {
 			// exactPos: table entries the published quads use, into the arena (after the events: each was queued after its entries)
 			this.arenaLock.readLock().lock();
@@ -2272,7 +2280,8 @@ public final class OwnTerrain {
 				}
 				MemoryUtil.memPutInt(f + 124, 1);
 			}
-			int nowMs = (int) (Util.getMillis() - this.baseMs);
+			boolean secondEye = isSecondStereoEye();
+			int nowMs = secondEye ? this.stereoNowMs : (this.stereoNowMs = (int) (Util.getMillis() - this.baseMs));
 			// solid-section occlusion (OwnSolid): built before the cull, which tests units against it; probe modes solid / nosolid
 			// (frag probe modes ending in "+nosolid" turn it off too, so a probe can compare a frag set with and without it)
 			boolean solid = OwnSolid.ON && !mode.equals("nosolid") && !mode.endsWith("+nosolid") || mode.equals("solidocc");
@@ -2280,7 +2289,7 @@ public final class OwnTerrain {
 				this.solid = new OwnSolid(this.ctx);
 			}
 			if (this.solid != null) {
-				this.solid.update();
+				if (!secondEye) this.solid.update();
 				net.minecraft.client.multiplayer.ClientLevel level = Minecraft.getInstance().level;
 				int fw = Minecraft.getInstance().gameRenderer.mainRenderTarget().width, fh = Minecraft.getInstance().gameRenderer.mainRenderTarget().height;
 				if (solid && level != null && fw > 0 && fh > 0) {
@@ -2328,7 +2337,7 @@ public final class OwnTerrain {
 			GpuTextureView light = Minecraft.getInstance().gameRenderer.lightmap();
 			GpuSampler lightSampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
 			long d = stack.ncalloc(16, 1, DRAW_FRAME_BYTES);
-			MemoryUtil.memPutInt(d + 4, fc != null ? nowMs : (int) (Util.getMillis() - this.baseMs));
+			MemoryUtil.memPutInt(d + 4, nowMs);
 			MemoryUtil.memPutInt(d + 8, (int) fadeMs);
 			if (CPU_CLIP) {
 				MemoryUtil.memPutInt(d + 12, 1);
@@ -3008,7 +3017,7 @@ public final class OwnTerrain {
 		long out = this.tListAddresses[k];
 		int at = 0;
 		// (thalf: the split after the last section not lean-eligible; the fog start and now as frag_cull reads them)
-		int tSplit = 0, tNowMs = (int) (Util.getMillis() - this.baseMs);
+		int tSplit = 0, tNowMs = isSecondStereoEye() ? this.stereoNowMs : (int) (Util.getMillis() - this.baseMs);
 		float tRdStart = 0;
 		if (this.tHalfNow) {
 			long fa = MetalBridge.bufferAddress(fog.buffer());
@@ -3124,7 +3133,7 @@ public final class OwnTerrain {
 			GpuTextureView light = Minecraft.getInstance().gameRenderer.lightmap();
 			GpuSampler lightSampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
 			long d = stack.ncalloc(16, 1, DRAW_FRAME_BYTES);
-			MemoryUtil.memPutInt(d + 4, (int) (Util.getMillis() - this.baseMs));
+			MemoryUtil.memPutInt(d + 4, tNowMs);
 			MemoryUtil.memPutInt(d + 8, (int) fadeMs);
 			if (CPU_CLIP) {
 				long pa = MetalBridge.bufferAddress(projection.buffer());

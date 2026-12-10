@@ -94,7 +94,7 @@ final class ShadeDof {
 	}
 
 	private static void retire(long handle, long frame) {
-		if (handle != 0) RETIRED.add(new long[] {handle, frame + 8});
+		if (handle != 0) RETIRED.add(new long[] {handle, frame + 12});
 	}
 
 	private static void releaseTargets(long frame) {
@@ -232,8 +232,11 @@ final class ShadeDof {
 			PARAMS.putFloat(1f / w).putFloat(1f / h).putFloat(1f / hw).putFloat(1f / hh).flip();
 
 			// Pass 0: Smooth center-weighted diopter autofocus (1x1x1 compute thread -> ShadeGpu.dofFocus)
-			TMP1[0] = useTaa ? taaDepth : depth;
-			ShadeRender.dispatch(enc, useTaa ? csoFocusTaa : csoFocusRaw, 1, 1, 1, 1, TMP1, PARAMS, "mcopt shade: dof focus");
+			// In 3D stereo, reuse eye 0's focus plane on eye 1 so both eyes focus together at the normal pace.
+			if (!ShadeStereo.isSecondEye()) {
+				TMP1[0] = useTaa ? taaDepth : depth;
+				ShadeRender.dispatch(enc, useTaa ? csoFocusTaa : csoFocusRaw, 1, 1, 1, 1, TMP1, PARAMS, "mcopt shade: dof focus");
+			}
 
 			// Pass 1: Half-res prefilter + signed CoC
 			TMP2[0] = scene;

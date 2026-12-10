@@ -58,12 +58,12 @@ public final class ShadeFog {
 	public static final int HOOK_ORDER = 90;
 	private static final int ERR = 2048;
 
-	private static long state;
+	private static final long[] states = new long[2];
 	private static boolean failed, logged, hooked;
 	private static final ByteBuffer PARAMS = MemoryUtil.memAlloc(FogParams.SIZE).order(ByteOrder.nativeOrder());
-	private static int frame;
-	private static double lastX, lastY, lastZ;
-	private static boolean hasPrevious;
+	private static final int[] eyeFrame = new int[2];
+	private static final double[] lastX = new double[2], lastY = new double[2], lastZ = new double[2];
+	private static final boolean[] hasPrevious = new boolean[2];
 	/**
 	 * The band the march is given (absolute y of its floor and its thickness) and the eye's y: read live once per frame, used by
 	 * beforeTonemap() to pack and by weight() for its proximity term. They live here rather than in the pass because weight() has
@@ -218,13 +218,14 @@ public final class ShadeFog {
 			densityFall = densityFall * densityFall * (3f - 2f * densityFall);
 			float sigma = baseSigma * densityFall;
 			if (sigma < 1e-4f) return;
-			if (state == 0 && !init(c.encoder())) return;
-			double dx = f.cameraX - lastX, dy = f.cameraY - lastY, dz = f.cameraZ - lastZ;
-			boolean reset = !hasPrevious || dx * dx + dy * dy + dz * dz > 64.0 * 64.0;
-			lastX = f.cameraX;
-			lastY = f.cameraY;
-			lastZ = f.cameraZ;
-			hasPrevious = true;
+			int eye = mcopt.metal.shade.ShadeStereo.eyeIndex();
+			if (states[eye] == 0 && !init(c.encoder(), eye)) return;
+			double dx = f.cameraX - lastX[eye], dy = f.cameraY - lastY[eye], dz = f.cameraZ - lastZ[eye];
+			boolean reset = !hasPrevious[eye] || dx * dx + dy * dy + dz * dz > 64.0 * 64.0;
+			lastX[eye] = f.cameraX;
+			lastY[eye] = f.cameraY;
+			lastZ[eye] = f.cameraZ;
+			hasPrevious[eye] = true;
 			float marchEnd = FogConfig.dist(f.fogRenderEnd);
 			// The band's floor and thickness are bandFloor / bandLid, read in frame(): the floor sits ON the water, not under it.
 			// It defaulted to SEA - 4 (y 59), four blocks below sea level 63, so the densest part of every bank - the flat base
@@ -279,16 +280,17 @@ public final class ShadeFog {
 			int lw = c.width(), lh = c.height();
 			if (lw <= 0 || lh <= 0) return;
 			int fw = Math.max(1, Math.round(lw * FogConfig.scale())), fh = Math.max(1, Math.round(lh * FogConfig.scale()));
-			float jitter = (float) ((frame * 0.6180339887) % 1.0);
+			int ef = eyeFrame[eye];
+			float jitter = (float) ((ef * 0.6180339887) % 1.0);
 			FogParams.pack(PARAMS, fw, fh, lw, lh, f, sigma, marchEnd, bandFloor, bandLid, tNear, edgeExp, weatherK, billowK, erosion, coverage,
-				type, detailK, detailErosion, f.skyTime, f.exposure, hist, reset, frame, jitter, daylightMin, valleyRadius, motes);
+				type, detailK, detailErosion, f.skyTime, f.exposure, hist, reset, ef, jitter, daylightMin, valleyRadius, motes);
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				long err = stack.ncalloc(1, ERR, 1);
-				int r = FogNative.render(c.enc(), state, c.scene(), c.depth(), noise, weather, MemoryUtil.memAddress(PARAMS), FogParams.SIZE, fw,
+				int r = FogNative.render(c.enc(), states[eye], c.scene(), c.depth(), noise, weather, MemoryUtil.memAddress(PARAMS), FogParams.SIZE, fw,
 					fh, lw, lh, reset ? 1 : 0, err, ERR);
 				if (r != 0) throw new IllegalStateException("fog: " + MemoryUtil.memUTF8(err));
 			}
-			frame++;
+			eyeFrame[eye] = ef + 1;
 			if (!logged) {
 				logged = true;
 				System.out.println("[mcopt] shade: cloudlike fog " + fw + "x" + fh + " of " + lw + "x" + lh + " (" + FogConfig.describe() + ")");
@@ -300,7 +302,7 @@ public final class ShadeFog {
 		}
 	}
 
-	private static boolean init(Object encoder) {
+	private static boolean init(Object encoder, int eye) {
 		ByteBuffer src = MemoryUtil.memUTF8(ShadeMsl.prelude() + "\n" + ShadeMsl.resource("fog.metal"));
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			long err = stack.nmalloc(1, ERR);
@@ -308,13 +310,13 @@ public final class ShadeFog {
 			long t0 = mcopt.metal.shade.ShadeCompile.now();
 			long s = ShadeRobust.failCompile("fog") ? 0
 				: FogNative.create(mcopt.metal.MetalBridge.ctx(encoder), MemoryUtil.memAddress(src), err, ERR);
-			mcopt.metal.shade.ShadeCompile.setup("cloudlike fog", t0);
+			mcopt.metal.shade.ShadeCompile.setup(eye == 0 ? "cloudlike fog" : "cloudlike fog (eye 1)", t0);
 			if (s == 0) {
 				failed = true;
 				System.out.println("[mcopt] shade: cloudlike fog setup failed, the analytic haze keeps the distance: " + MemoryUtil.memUTF8(err));
 				return false;
 			}
-			state = s;
+			states[eye] = s;
 			return true;
 		} finally {
 			MemoryUtil.memFree(src);

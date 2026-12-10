@@ -586,7 +586,6 @@ public final class ShadePost {
 		if (capture && clears != null) clears = java.util.Arrays.copyOf(clears, targets.length);
 		// The optional separate composite must depth-test against the world's depth, just like the quad inside Main.
 		if (dhComposite && worldDepth != null && DH_MERGE_MAIN)
-		if (dhComposite && worldDepth != null && DH_MERGE_MAIN)
 			return new MetalHooks.Redirect(targets, clears, width, height, MetalBridge.textureHandle(worldDepth),
 				MetalHooks.Redirect.NO_CLEAR, null, formats);
 		return MetalHooks.Redirect.formats(targets, clears, width, height, formats);
