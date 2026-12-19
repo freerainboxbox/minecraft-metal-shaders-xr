@@ -144,7 +144,7 @@ public final class ShadeOption {
 		return this;
 	}
 
-	/** Forces a toggle option back to Off (position 0) whenever {@link #isEnabled()} becomes false. */
+	/** Displays a toggle option as Off (position 0) while {@link #isEnabled()} is false, without changing the saved value. */
 	ShadeOption offWhenDisabled() {
 		this.offWhenDisabled = true;
 		return this;

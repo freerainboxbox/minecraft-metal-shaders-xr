@@ -1054,7 +1054,7 @@
   "Matches crosshair stereo depth to whatever block or mob you look at, saturating at the convergence distance.": "讓準星的立體深度跟隨所瞄準的方塊或生物，超出匯聚距離後保持在匯聚平面。",
   "3DoF virtual screen": "3DoF 虛擬螢幕",
   "Anchored 3DoF screen": "錨定 3DoF 螢幕",
-  "Shows Minecraft as an anchored flat virtual display in black empty space with 3DoF head tracking (VITURE Pro 2 XR). Full-SBS only. Recenter: R (in Controls -> Key Binds).": "在黑色虛空中以 3DoF 頭部追蹤顯示固定位置的平面虛擬螢幕（VITURE Pro 2 XR）。僅在 Full-SBS 下可用。重置視角：R（在控制 -> 按鍵綁定中可修改）。",
+  "Shows Minecraft as an anchored flat virtual display in black empty space with 3DoF head tracking (VITURE XR glasses). Full-SBS with glasses connected. Recenter: R (in Controls -> Key Binds).": "在黑色虛空中以 3DoF 頭部追蹤顯示固定位置的平面虛擬螢幕（VITURE XR 眼鏡）。需在 Full-SBS 且已連接眼鏡時可用。重置視角：R（在控制 -> 按鍵綁定中可修改）。",
   "Screen distance": "螢幕距離",
   "Virtual screen distance in metres (default: 3.0 m).": "虛擬螢幕的距離，單位為公尺（預設：3.0 公尺）。",
   "Screen size": "螢幕尺寸",

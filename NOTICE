@@ -60,3 +60,7 @@ Native shading ambient occlusion (metal/src/main/resources/mcopt/shade/cortao.me
 prepass with stochastic mip selection, spiral sampling, circular occluder construction, tangent-space ray masks and
 lookup table generation are adapted from CORTAO (https://github.com/theagentd/CORTAO), commit 420b168,
 Copyright (c) 2026 Daniel Isheden, MIT License (full text in LICENSES/MIT-CORTAO.txt).
+
+3DoF head tracking (metal/libs/viture/*.dylib): distributes the VITURE XR Glasses SDK for macOS arm64 in object code
+form (libglasses.dylib, libusb-1.0.0.dylib, libcarina_vio.dylib), Copyright (c) 2025-2026 VITURE Inc., licensed under
+the VITURE SDK License Agreement (full text in LICENSES/VITURE-SDK-LICENSE.txt), separate from Apache-2.0.

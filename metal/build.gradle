@@ -27,6 +27,10 @@ tasks.register('compileNative', Exec) {
 processResources {
 	dependsOn 'compileNative'
 	from(layout.buildDirectory.dir('natives'))
+	from(file('libs/viture')) {
+		include '*.dylib'
+		into 'natives/viture'
+	}
 	inputs.property 'version', version
 	filesMatching('fabric.mod.json') { expand 'version': version }
 }

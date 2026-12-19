@@ -102,6 +102,8 @@ public final class ShadeStereo {
 	private static boolean osCursorHidden;
 	private static boolean frameShowCursor;
 	private static boolean overrideWindowWidth;
+	private static long lastFrameNanos;
+	private static float smoothFrameDt = 1f / 60f;
 	// ---- dynamic 3D crosshair state -------------------------------------------------------------------------------------
 	private static int crosshairCount;
 	private static @Nullable GpuTexture crosshairAtlas;
@@ -187,9 +189,9 @@ public final class ShadeStereo {
 		return Live.b(KEY_CROSSHAIR_DEPTH, true);
 	}
 
-	/** Whether the anchored 3DoF flat virtual viewport is enabled (strictly off unless Full-SBS is active). */
+	/** Whether the anchored 3DoF flat virtual viewport is active (Full-SBS with supported VITURE glasses connected). */
 	public static boolean anchoredViewport() {
-		return mode() == FULL_SBS && Live.b(KEY_ANCHORED, false);
+		return mode() == FULL_SBS && Live.b(KEY_ANCHORED, false) && ShadeStereoXr.devicePresent();
 	}
 
 	/** Virtual screen distance in meters (1.0..6.0 m, default 3.0 m). */
@@ -282,7 +284,11 @@ public final class ShadeStereo {
 	public static String debugPart() {
 		int m = mode();
 		if (m == HALF_SBS) return " · 3D Half-SBS";
-		if (m == FULL_SBS) return anchoredViewport() ? " · 3D Full-SBS · 3DoF" : " · 3D Full-SBS";
+		if (m == FULL_SBS) {
+			if (!anchoredViewport()) return " · 3D Full-SBS";
+			String name = ShadeStereoXr.deviceName();
+			return name.isEmpty() ? " · 3D Full-SBS · 3DoF" : " · 3D Full-SBS · 3DoF (" + name + ")";
+		}
 		return "";
 	}
 
@@ -330,6 +336,15 @@ public final class ShadeStereo {
 	/** Called at GameRenderer.render() HEAD. Latches this frame's stereo state and triggers GUI relayout on mode switch. */
 	public static void beginFrame(int winW, int winH) {
 		frameSeq++;
+		long now = System.nanoTime();
+		if (lastFrameNanos != 0L) {
+			float dt = (now - lastFrameNanos) * 1e-9f;
+			if (dt > 0.002f && dt < 0.1f) {
+				smoothFrameDt += (dt - smoothFrameDt) * 0.15f;
+			}
+		}
+		lastFrameNanos = now;
+		ShadeStereoXr.ensureMonitorStarted();
 		ShadeStereoXaero.endGuiSuppress();
 		overrideWindowWidth = false;
 		releaseRetired();
@@ -364,7 +379,7 @@ public final class ShadeStereo {
 		eyeXdrValid[1] = false;
 		eyeXdrFull = false;
 		ShadeStereoXr.setEnabled(frameAnchored);
-		if (frameAnchored) ShadeStereoXr.updateFrame();
+		if (frameAnchored) ShadeStereoXr.updateFrame(smoothFrameDt);
 		updateCursorState();
 	}
 
@@ -597,7 +612,7 @@ public final class ShadeStereo {
 		if (encoder == null || !ensurePipelines()) return;
 		GpuTexture mainColor = mainTarget.getColorTexture();
 		if (mainColor == null) return;
-		if (frameAnchored) ShadeStereoXr.updateFrame();
+		if (frameAnchored) ShadeStereoXr.updateFrame(smoothFrameDt);
 		long enc = MetalBridge.enc(encoder);
 		long mainHandle = MetalBridge.textureHandle(mainColor);
 		MetalBridge.dropPendingClear(encoder, mainColor);
@@ -614,8 +629,8 @@ public final class ShadeStereo {
 		GpuTexture mainColor = mainTarget.getColorTexture();
 		GpuTexture guiColor = guiTarget.getColorTexture();
 		if (mainColor == null || guiColor == null) return;
-		// Late-latch the 200 Hz 3DoF IMU sample right before virtual screen composition for minimal motion-to-photon latency.
-		if (frameAnchored) ShadeStereoXr.updateFrame();
+		// Late-latch the predicted 3DoF IMU sample right before virtual screen composition for minimal motion-to-photon latency.
+		if (frameAnchored) ShadeStereoXr.updateFrame(smoothFrameDt);
 		long enc = MetalBridge.enc(encoder);
 		long mainHandle = MetalBridge.textureHandle(mainColor);
 		MetalBridge.flushClear(encoder, guiColor);

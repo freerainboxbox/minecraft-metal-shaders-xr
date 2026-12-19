@@ -103,10 +103,8 @@ public final class ShadeSettingsScreen extends OptionsSubScreen {
 		try {
 			for (OptionBinding b : this.bindings) {
 				boolean enabled = b.option.isEnabled();
-				if (!enabled && b.option.isOffWhenDisabled()) {
-					if (b.option.pos() != 0) b.option.set(0);
-					if (b.instance.get() != 0) b.instance.set(0);
-				}
+				int target = b.option.displayPos();
+				if (b.instance.get() != target) b.instance.set(target);
 				AbstractWidget w = this.list.findOption(b.instance);
 				if (w != null) w.active = enabled;
 			}
@@ -176,6 +174,12 @@ public final class ShadeSettingsScreen extends OptionsSubScreen {
 	protected void init() {
 		super.init();
 		if (this.page == null) this.addRenderableWidget(ShadeToggle.supportButton(this));
+		refreshOptionStates();
+	}
+
+	@Override
+	public void tick() {
+		super.tick();
 		refreshOptionStates();
 	}
 
