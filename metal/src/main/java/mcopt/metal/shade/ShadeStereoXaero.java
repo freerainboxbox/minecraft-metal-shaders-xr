@@ -130,11 +130,11 @@ public final class ShadeStereoXaero {
 			boolean prevFlag = vivecraftField.getBoolean(support);
 			if (prevFlag) vivecraftField.setBoolean(support, false);
 			boolean widthOverride = ShadeStereo.frameFullSbs();
-			if (widthOverride) ShadeStereo.setOverrideWindowWidth(true);
+			if (widthOverride) ShadeStereo.pushOverrideWindowWidth();
 			try {
 				handleOverlayPreMethod.invoke(events);
 			} finally {
-				if (widthOverride) ShadeStereo.setOverrideWindowWidth(false);
+				if (widthOverride) ShadeStereo.popOverrideWindowWidth();
 				if (prevFlag) vivecraftField.setBoolean(support, true);
 			}
 

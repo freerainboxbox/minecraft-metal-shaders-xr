@@ -101,7 +101,7 @@ public final class ShadeStereo {
 	private static boolean guiResizePending;
 	private static boolean osCursorHidden;
 	private static boolean frameShowCursor;
-	private static boolean overrideWindowWidth;
+	private static int overrideWindowWidthDepth;
 	private static long lastFrameNanos;
 	private static float smoothFrameDt = 1f / 60f;
 	// ---- dynamic 3D crosshair state -------------------------------------------------------------------------------------
@@ -240,13 +240,17 @@ public final class ShadeStereo {
 		ShadeStereoXr.recenter();
 	}
 
-	/** True only during per-eye Full-SBS mod overlays (e.g. Xaero waypoints) that read {@code Window.getWidth()}. */
+	/** True during per-eye Full-SBS overlays (Xaero waypoints) and half-width GUI screens (Xaero World Map) that read {@code Window.getWidth()}. */
 	public static boolean overrideWindowWidth() {
-		return overrideWindowWidth;
+		return overrideWindowWidthDepth > 0;
 	}
 
-	static void setOverrideWindowWidth(boolean override) {
-		overrideWindowWidth = override;
+	public static void pushOverrideWindowWidth() {
+		overrideWindowWidthDepth++;
+	}
+
+	public static void popOverrideWindowWidth() {
+		if (overrideWindowWidthDepth > 0) overrideWindowWidthDepth--;
 	}
 
 	/** True while rendering one of the two stereo world eyes. */
@@ -346,7 +350,7 @@ public final class ShadeStereo {
 		lastFrameNanos = now;
 		ShadeStereoXr.ensureMonitorStarted();
 		ShadeStereoXaero.endGuiSuppress();
-		overrideWindowWidth = false;
+		overrideWindowWidthDepth = 0;
 		releaseRetired();
 		boolean wantHalfGui = guiHalfWidth();
 		if (wantHalfGui != lastGuiHalfWidth) {

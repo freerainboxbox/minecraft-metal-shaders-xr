@@ -26,6 +26,7 @@
 		"ShadeGlowParticleMixin",
 		"ShadeStereoGameRendererMixin",
 		"ShadeStereoLevelRendererMixin",
+		"ShadeStereoGuiMixin",
 		"ShadeStereoHudMixin",
 		"ShadeStereoWindowMixin",
 		"ShadeStereoMouseMixin",
