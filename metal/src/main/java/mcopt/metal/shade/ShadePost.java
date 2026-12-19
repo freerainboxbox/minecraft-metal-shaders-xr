@@ -658,7 +658,7 @@ public final class ShadePost {
 		// ShadePixelGi.begin has now decided whether the resolve will replace raster ambient. A traced
 		// frame drops the entire history, even outside the traced volume. The GI stage also has no reader.
 		boolean traced = ShadeExperimental.PTGI && ShadePixelGi.active();
-		ShadeAo.begin(reader && !traced && world && worldDepth != null, prevWritten, width, height, ShadeFrameUpdater.FRAME);
+		ShadeAo.begin(reader && !traced && world && worldDepth != null, prevWritten[ShadeStereo.eyeIndex()], width, height, ShadeFrameUpdater.FRAME);
 	}
 
 	/** LevelRenderer.executeSolid RETURN. The main depth is still opaque here, before water writes it. */

@@ -122,6 +122,7 @@ public final class ShadeFrameUpdater {
 	private static WeakReference<ClientLevel> waterLevel = new WeakReference<>(null);
 	private static long waterBlock, waterTick;
 	private static int waterSky;
+	private static boolean lastAoReader;
 
 	/** Follow the water to its actual roof, even in flooded caves deeper than the sky-light range. */
 	private static int skyAboveWater(ClientLevel level, BlockPos start) {
@@ -216,6 +217,7 @@ public final class ShadeFrameUpdater {
 			}
 			if (mcopt.metal.shade.water.ShadeWater.ON) mcopt.metal.shade.water.ShadeWater.resetCapture();
 			if (ShadeConfig.HDR && !ShadeBindings.fallback()) ShadePost.beginWorld(encoder, enc, mc.gameRenderer.mainRenderTarget());
+			ShadePost.beginAo(lastAoReader);
 			return;
 		}
 
@@ -385,6 +387,7 @@ public final class ShadeFrameUpdater {
 		ShadeLean.update(f.dimension, f.underwater); // M3.1: which lean terrain variant this frame's world pass draws with
 		boolean aoReader = mcopt.metal.shade.terrain.ShadeTerrain.ON
 			&& mcopt.metal.shade.terrain.ShadeTerrain.frame(hdr ? ShadeAo.requested(f) : 0);
+		lastAoReader = aoReader;
 		if (mcopt.metal.shade.water.ShadeWater.ON) mcopt.metal.shade.water.ShadeWater.bake(ShadeBindings.ctx(), enc);
 		if (ShadeConfig.HDR && !ShadeBindings.fallback()) mcopt.metal.shade.weather.ShadeWeather.bakeNoise(enc);
 		if (hdr && ShadeExperimental.PTGI) ShadePost.beginWorld(encoder, enc, target);
